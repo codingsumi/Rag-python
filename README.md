@@ -1,0 +1,246 @@
+# SumitRag Backend
+
+Production-oriented RAG (Retrieval-Augmented Generation) backend built with FastAPI and uv.
+
+## Stack
+
+- Python 3.13+
+- FastAPI + Uvicorn
+- uv (package & environment management)
+- Ruff + Pytest
+- PostgreSQL 16 + pgvector (Docker Compose)
+- SQLAlchemy 2.0 (async) + Alembic migrations
+
+## Setup
+
+```bash
+# Install dependencies (creates .venv + lockfile)
+uv sync
+
+# Start PostgreSQL + pgvector (host port 5433)
+# Why 5433? Ubuntu system PostgreSQL already owns 5432; we leave it untouched.
+docker compose up -d
+docker compose ps
+
+# Verify pgvector inside the SumitRag container DB
+docker exec sumitrag-db psql -U sumitrag -d sumitrag -c \
+  "SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';"
+
+# Run the API (reload = auto-restart on code changes)
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+
+# Run tests
+uv run pytest
+
+# Lint (check)
+uv run ruff check app tests
+
+# Format + auto-fix safe lint issues
+uv run ruff format app tests
+uv run ruff check app tests --fix
+```
+
+## Database migrations (Alembic)
+
+Run from `backend/` with Postgres up (`docker compose up -d`).
+
+```bash
+# Create a new revision from SQLAlchemy model metadata
+uv run alembic revision --autogenerate -m "description"
+
+# Apply all pending migrations
+uv run alembic upgrade head
+
+# Inspect state
+uv run alembic current
+uv run alembic history
+```
+
+URL comes from app Settings / `.env` (`sqlalchemy_database_url`) — not from `alembic.ini`.
+
+## Auth cookies (frontend notes)
+
+- Access token: JSON `access_token` (Authorization: Bearer …).
+- Refresh token: HttpOnly cookie `refresh_token`, path `/api/v1/auth` — **never** returned in JSON.
+- Call refresh/logout with `credentials: 'include'` from an origin listed in `CORS_ORIGINS`.
+- Send `Origin: http://localhost:3000` (or your configured frontend) — CSRF protection.
+- Local HTTP uses `REFRESH_COOKIE_SECURE=false`; production HTTPS must set `true`.
+- Logout clears the refresh cookie and revokes its DB hash. Access JWTs are **not** blacklisted and remain valid until they expire.
+
+## Useful URLs
+
+- Landing: http://127.0.0.1:8000/
+- Versioned API: http://127.0.0.1:8000/api/v1/
+- Versioned health: http://127.0.0.1:8000/api/v1/health
+- Database health: http://127.0.0.1:8000/api/v1/health/db
+- Register: `POST` http://127.0.0.1:8000/api/v1/auth/register
+- Login: `POST` http://127.0.0.1:8000/api/v1/auth/login (sets HttpOnly `refresh_token` cookie)
+- Refresh: `POST` http://127.0.0.1:8000/api/v1/auth/refresh (cookie + `Origin` header)
+- Logout: `POST` http://127.0.0.1:8000/api/v1/auth/logout (revokes refresh; access JWT still valid until expiry)
+- Current user: `GET` http://127.0.0.1:8000/api/v1/auth/me (Bearer access token)
+- Knowledge bases: `http://127.0.0.1:8000/api/v1/knowledge-bases` (Bearer required)
+- Documents: `http://127.0.0.1:8000/api/v1/knowledge-bases/{id}/documents` (Bearer required)
+- Ops health (unversioned): http://127.0.0.1:8000/health
+- Swagger UI: http://127.0.0.1:8000/docs
+- ReDoc: http://127.0.0.1:8000/redoc
+
+## Knowledge bases
+
+All endpoints require `Authorization: Bearer <access_token>`.
+
+| Method | Path | Status | Notes |
+|--------|------|--------|-------|
+| POST | `/api/v1/knowledge-bases` | 201 | Create (`name` required; trimmed) |
+| GET | `/api/v1/knowledge-bases?skip=0&limit=20` | 200 | List own KBs only (newest first) |
+| GET | `/api/v1/knowledge-bases/{id}` | 200 / 404 | Own KB only |
+| PATCH | `/api/v1/knowledge-bases/{id}` | 200 / 404 | Partial update (`name`, `description`) |
+| DELETE | `/api/v1/knowledge-bases/{id}` | 204 / 404 | Cascades documents/chunks |
+
+Example create:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/knowledge-bases \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Product Docs","description":"Internal manuals"}'
+```
+
+Example list (pagination):
+
+```bash
+curl -s "http://127.0.0.1:8000/api/v1/knowledge-bases?skip=0&limit=20" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Errors:
+- **401** missing/invalid access token
+- **422** invalid body (e.g. blank `name`)
+- **404** missing ID **or** another user's KB (same message — no leak)
+
+## Documents (upload & storage)
+
+All endpoints require `Authorization: Bearer <access_token>`. Documents always belong to a Knowledge Base the caller owns.
+
+**Supported formats:** `.pdf`, `.docx`, `.txt`, `.md`  
+**Default max size:** `MAX_UPLOAD_BYTES` (10 MiB).  
+**Storage:** local filesystem via `STORAGE_BACKEND=local` and `LOCAL_STORAGE_DIR` (default `storage/uploads`). Files use UUID storage keys; original filenames are metadata only. Absolute paths are never returned by the API. Uploaded files are **not** publicly served.
+
+| Method | Path | Status | Notes |
+|--------|------|--------|-------|
+| POST | `/api/v1/knowledge-bases/{kb_id}/documents` | 201 | Multipart field `file` |
+| GET | `/api/v1/knowledge-bases/{kb_id}/documents?skip=0&limit=20` | 200 | Newest first |
+| GET | `/api/v1/knowledge-bases/{kb_id}/documents/{doc_id}` | 200 / 404 | Metadata only |
+| DELETE | `/api/v1/knowledge-bases/{kb_id}/documents/{doc_id}` | 204 / 404 | Deletes DB row + stored object |
+
+Example upload:
+
+```bash
+curl -s -X POST "http://127.0.0.1:8000/api/v1/knowledge-bases/$KB_ID/documents" \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@./notes.pdf;type=application/pdf"
+```
+
+Example list / get / delete:
+
+```bash
+curl -s "http://127.0.0.1:8000/api/v1/knowledge-bases/$KB_ID/documents" \
+  -H "Authorization: Bearer $TOKEN"
+
+curl -s "http://127.0.0.1:8000/api/v1/knowledge-bases/$KB_ID/documents/$DOC_ID" \
+  -H "Authorization: Bearer $TOKEN"
+
+curl -s -X DELETE "http://127.0.0.1:8000/api/v1/knowledge-bases/$KB_ID/documents/$DOC_ID" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Errors:
+- **401** missing/invalid access token
+- **404** missing KB/document **or** another user's resource
+- **413** file exceeds `MAX_UPLOAD_BYTES`
+- **415** unsupported extension / MIME / file signature
+- **422** empty or invalid upload
+
+**Local storage limitations:** filesystem and database are not one atomic transaction. On DB insert failure after a successful write, the stored object is deleted. Deleting a Knowledge Base cascades DB document rows but does not yet sweep stored files (track for a later cleanup job). Swap `STORAGE_BACKEND` / implement an S3-compatible class behind `app/storage` without changing routes.
+
+## Document text extraction
+
+Internal layer under `app/document_processing/` reads stored objects through the storage abstraction (`storage_key` only — never arbitrary filesystem paths) and returns structured text for future chunking/citations.
+
+| Format | Library | Behavior |
+|--------|---------|----------|
+| PDF | PyMuPDF | Page-by-page text; page numbers preserved; image/scanned-only PDFs raise an error (no OCR) |
+| DOCX | python-docx | Paragraphs + tables in document order |
+| TXT | stdlib | UTF-8 / UTF-8 BOM; invalid encoding errors |
+| Markdown | stdlib | UTF-8; preserves headings/lists/source Markdown (no HTML render) |
+
+`ExtractionResult` includes combined `text`, ordered `segments` (page/section metadata), `source_filename`, `file_format`, and extractor metadata. Large extracted text is **not** returned by HTTP APIs in this phase.
+
+## Document text chunking
+
+`chunk_extraction(extraction, settings)` in `app/document_processing/chunking.py` splits `ExtractionResult.text` with a deterministic character window:
+
+| Setting | Env | Default |
+|---------|-----|---------|
+| Chunk size | `CHUNK_SIZE` | 1000 characters |
+| Overlap | `CHUNK_OVERLAP` | 150 characters |
+| Min useful size | `CHUNK_MIN_SIZE` | 50 characters |
+
+**Boundary preference** (searching backward from the ideal end): paragraph (`\n\n`) → sentence (`.!?…`) → word (whitespace) → hard character cut. Overlap advances without infinite loops; empty/whitespace-only inputs yield no chunks.
+
+**Citation metadata** on each `TextChunk`:
+- `chunk_index`, `text`, `start_char` / `end_char` (offsets into normalized `ExtractionResult.text`, end exclusive)
+- `page_number` when exactly one page; `page_numbers` for all overlapping pages
+- `section_indexes`, `source_filename`, `source_format`, plus chunker metadata
+
+**Limitations:** character-based (not token/tiktoken); not wired into upload workers/HTTP.
+
+## Embeddings & pgvector persistence
+
+Service-layer only (`app/embeddings/`, `app/services/chunk_persistence.py`, `process_document_chunks`). **Not** triggered on upload; no HTTP endpoints or background workers yet.
+
+| Setting | Default | Notes |
+|---------|---------|-------|
+| `EMBEDDING_PROVIDER` | `openai` | Swappable via provider protocol |
+| `EMBEDDING_MODEL` | `text-embedding-3-small` | |
+| `EMBEDDING_DIMENSIONS` | `1536` | Must match `VECTOR(1536)` |
+| `EMBEDDING_DISTANCE_METRIC` | `cosine` | Contract for future search |
+| `EMBEDDING_BATCH_SIZE` | `100` | Chunks per API request |
+| `EMBEDDING_TIMEOUT` | `30` | Seconds |
+| `EMBEDDING_MAX_RETRIES` | `3` | Backoff for transient errors |
+| `OPENAI_API_KEY` | _(empty)_ | Required for live embedding calls |
+
+**Pipeline:** `ExtractionResult` → `chunk_extraction` → batched OpenAI embeddings → atomic replace of `document_chunks`.
+
+**Idempotency:** generate all embeddings first; only then delete old chunks and insert the new set in one DB transaction. Embedding failures leave existing rows untouched.
+
+**Costs / rate limits:** each chunk is sent to OpenAI; reprocessing increases token usage. Transient 429/timeouts retry; auth/invalid requests do not.
+
+**Not included yet:** similarity search API, RAG chat, OCR, automatic upload ingestion, background workers.
+
+## Project layout
+
+```text
+backend/
+├── app/
+│   ├── main.py          # create_app() factory + uvicorn `app` export
+│   ├── api/
+│   │   ├── router.py    # Aggregates all feature routers
+│   │   └── routes/      # Feature route modules (root, health, ...)
+│   ├── core/            # Config, constants, logging, shared core
+│   ├── db/              # SQLAlchemy Base, async engine, get_db
+│   ├── models/          # User, KnowledgeBase, Document, DocumentChunk
+│   ├── schemas/         # Pydantic request/response models
+│   ├── services/        # Auth, tokens, KBs, documents, chunk persistence, ingestion
+│   ├── document_processing/  # Extractors + character chunking
+│   ├── embeddings/      # OpenAI embedding provider + batch service
+│   └── storage/         # Local (S3-ready) object storage backends
+├── storage/uploads/     # Local uploads (gitignored; configure via LOCAL_STORAGE_DIR)
+├── alembic/
+│   ├── env.py           # Async migrations + Base.metadata
+│   └── versions/        # Revision scripts
+├── alembic.ini
+├── docker/
+│   └── db/init/         # First-boot SQL (pgvector extension)
+├── docker-compose.yml   # PostgreSQL + pgvector (host :5433)
+└── tests/
+```

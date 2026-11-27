@@ -1,0 +1,13 @@
+Alembic migration scripts for SumitRag.
+
+- `env.py` — async migrations using `Settings.sqlalchemy_database_url`
+- `versions/` — generated revision files
+
+Common commands (from `backend/`):
+
+```bash
+uv run alembic revision --autogenerate -m "description"
+uv run alembic upgrade head
+uv run alembic current
+uv run alembic history
+```

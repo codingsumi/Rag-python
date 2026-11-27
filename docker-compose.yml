@@ -1,0 +1,24 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: sumitrag-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sumitrag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sumitrag}
+      POSTGRES_DB: ${POSTGRES_DB:-sumitrag}
+    # Host 5433 avoids conflict with system PostgreSQL on 5432.
+    # Container still listens on 5432 internally.
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - sumitrag_pgdata:/var/lib/postgresql/data
+      - ./docker/db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sumitrag} -d ${POSTGRES_DB:-sumitrag}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  sumitrag_pgdata:
