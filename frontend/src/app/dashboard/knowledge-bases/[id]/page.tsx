@@ -10,5 +10,9 @@ export default function KnowledgeBaseDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  return <KnowledgeBaseDetail knowledgeBaseId={id} />;
+  return (
+    <div className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
+      <KnowledgeBaseDetail knowledgeBaseId={id} />
+    </div>
+  );
 }

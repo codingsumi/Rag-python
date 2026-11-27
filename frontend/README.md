@@ -1,6 +1,6 @@
 # SumitRag Frontend
 
-Next.js App Router UI for SumitRag (Phases 5.1–5.3).
+Next.js App Router UI for SumitRag (Phases 5.1–5.4).
 
 ## Stack
 
@@ -55,6 +55,18 @@ On `/dashboard/knowledge-bases/[id]`:
 
 There is no client “retry ingestion” action — the backend has no re-enqueue HTTP endpoint.
 
+## Chat & SSE
+
+On `/dashboard/chat`:
+
+- Knowledge Base selector + new chat
+- Session history sidebar (open / delete with confirmation)
+- User/assistant bubbles with timestamps and copy-to-clipboard for assistant text
+- Streaming answers via `POST .../messages/stream` (fetch + `AbortController`, not `EventSource`)
+- Incremental SSE parser for `start` / `token` / `citation` / `complete` / `error`
+- Citations rendered from backend metadata only (filename, chunk index, pages)
+- Stop generation, duplicate-submit lock, Bearer auth with refresh-before-retry on 401
+
 ## Routes
 
 | Path | Access |
@@ -64,5 +76,4 @@ There is no client “retry ingestion” action — the backend has no re-enqueu
 | `/register` | Guest |
 | `/dashboard` | Authenticated KB list |
 | `/dashboard/knowledge-bases/[id]` | Authenticated KB detail + documents |
-
-Chat UI is out of scope until a later phase.
+| `/dashboard/chat` | Authenticated chat workspace |

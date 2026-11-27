@@ -22,6 +22,12 @@ export function AppHeader() {
             >
               Dashboard
             </Link>
+            <Link
+              href="/dashboard/chat"
+              className="text-slate-600 transition-colors hover:text-indigo-700"
+            >
+              Chat
+            </Link>
           </nav>
         </div>
         <UserMenu />

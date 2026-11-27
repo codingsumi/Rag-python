@@ -6,7 +6,7 @@
 > Never store API keys, passwords, tokens, or database credentials in this file.
 
 **Ledger created:** 2026-11-26  
-**Last updated:** 2026-11-28 (Phase 5.3 complete)  
+**Last updated:** 2026-11-28 (Phase 5.4 complete)  
 **Codebase inspected:** `backend/` + `frontend/` + root `PROJECT_LEDGER.md`
 
 ---
@@ -18,7 +18,7 @@
 | **Project name** | SumitRag |
 | **Purpose** | Production-oriented RAG (Retrieval-Augmented Generation) backend: ingest documents into knowledge bases, chunk + embed, retrieve via pgvector, serve answers through a versioned FastAPI API |
 | **Primary package** | `backend/` (uv + FastAPI); `frontend/` (Next.js App Router) |
-| **Current phase** | **Phase 5.3 complete** — Document upload & ingestion UI. Next: chat UI. |
+| **Current phase** | **Phase 5.4 complete** — Chat UI & SSE integration. Next: later-phase features (memory / OCR / S3). |
 | **Git status** | `main` tracking `origin/main` |
 
 ### Technology stack (verified)
@@ -47,9 +47,10 @@
 ```text
 SumitRag/
 ├── frontend/                # Next.js UI (Phase 5+)
-│   ├── src/app/             # Routes: /, /login, /register, /dashboard
-│   ├── src/components/      # Auth, layout, dashboard, shadcn ui
-│   ├── src/lib/api/         # Typed client + auth endpoints
+│   ├── src/app/             # Routes: /, /login, /register, /dashboard, /dashboard/chat
+│   ├── src/components/      # Auth, layout, KB, documents, chat, shadcn ui
+│   ├── src/lib/api/         # Typed client + auth/KB/docs/chat endpoints
+│   ├── src/lib/sse/         # Incremental SSE parser
 │   └── src/lib/auth/        # In-memory access token + AuthProvider
 └── backend/
     ├── app/
@@ -128,10 +129,11 @@ SumitRag/
 - [x] **5.1** Frontend foundation & authentication — completed 2026-11-28
 - [x] **5.2** Knowledge Base management UI — completed 2026-11-28
 - [x] **5.3** Document upload & ingestion UI — completed 2026-11-28
+- [x] **5.4** Chat UI & SSE integration — completed 2026-11-28
 
 ### Later
 
-- [ ] Chat UI / memory / OCR / S3 — not started
+- [ ] Conversation memory / OCR / S3 — not started
 
 ---
 
@@ -871,6 +873,34 @@ SumitRag/
 
 ---
 
+### 5.4 — Chat UI & SSE Integration (2026-11-28)
+
+1. **Goal**  
+   Full chat workspace against existing FastAPI session + SSE streaming APIs.
+
+2. **API / SSE**  
+   - `src/lib/api/chat.ts` typed to backend chat schemas; session CRUD + non-stream send.  
+   - `streamChatMessage` uses `fetch` + `ReadableStream` (POST + Bearer); refresh-once on 401.  
+   - `src/lib/sse/parse-sse.ts` incremental parser (chunk-safe; flush on end).  
+   - Events: `start`, `token`, `citation`, `complete`, `error`.
+
+3. **UI**  
+   - `/dashboard/chat`: KB select, new chat, session sidebar, delete confirm.  
+   - Message bubbles (user/assistant), timestamps, copy assistant text, auto-scroll.  
+   - Streaming caret; Stop cancels via `AbortController`; duplicate-submit lock.  
+   - Citations list filename / chunk index / pages from backend metadata only.  
+   - Empty / loading / error states; header + dashboard link to Chat.
+
+4. **Validation**  
+   - Frontend: **83** Vitest tests; ESLint/typecheck/`next build` clean.  
+   - No backend code changes.
+
+5. **Out of scope (honored)**  
+   - Conversation memory/summarization, attachments, web search, regenerate/edit, backend changes.
+
+---
+
+
 ## D. Technical Decisions Log
 
 | Date | Decision | Reason | Status |
@@ -1240,8 +1270,8 @@ Always treat “reported” as historical unless re-run in the current task.
 
 ### Next recommended step
 
-1. **Phase 5.4** — Chat UI against existing chat/SSE APIs.  
-2. Later: memory; HNSW; OCR; S3.
+1. Later-phase product work (pick one): conversation memory/summarization; OCR; S3 storage; retrieval ANN (HNSW).  
+2. Optional polish: auth Phase 3.5 docs review; storage orphan cleanup job.
 
 ### Known issues / gaps
 
@@ -1306,6 +1336,8 @@ Always treat “reported” as historical unless re-run in the current task.
 | 2026-11-28 | **Phase 5.2 complete**: KB list/create/edit/delete/detail UI; **42** Vitest tests |
 | 2026-11-28 | **Phase 5.3 started**: Document upload & ingestion UI |
 | 2026-11-28 | **Phase 5.3 complete**: document upload/list/status/delete UI; **61** Vitest tests |
+| 2026-11-28 | **Phase 5.4 started**: Chat UI & SSE integration |
+| 2026-11-28 | **Phase 5.4 complete**: chat workspace + SSE/citations; **83** Vitest tests |
 
 ---
 

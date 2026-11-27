@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { MessageSquare } from "lucide-react";
 
 import { KnowledgeBaseList } from "@/components/knowledge-bases/knowledge-base-list";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -23,8 +25,8 @@ export function DashboardHome() {
           Welcome back, {greetingName}
         </h1>
         <p className="max-w-2xl text-sm text-muted-foreground sm:text-base">
-          Manage knowledge bases and upload documents for grounded answers. Chat
-          arrives in an upcoming phase.
+          Manage knowledge bases, upload documents, and ask grounded questions
+          with citations.
         </p>
       </section>
 
@@ -35,21 +37,17 @@ export function DashboardHome() {
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-lg">
               <MessageSquare className="size-5 text-indigo-600" />
-              Recent chats
+              Chat
             </CardTitle>
             <CardDescription>
-              Continue conversations grounded in your knowledge bases.
+              Ask questions grounded in your knowledge bases with streaming
+              answers and source citations.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/80 px-4 py-8 text-center">
-              <p className="text-sm font-medium text-slate-700">
-                No recent chats
-              </p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Chat UI ships in a later frontend phase.
-              </p>
-            </div>
+            <Button asChild>
+              <Link href="/dashboard/chat">Open chat</Link>
+            </Button>
           </CardContent>
         </Card>
       </section>
