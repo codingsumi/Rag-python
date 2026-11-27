@@ -19,7 +19,7 @@
 | **Purpose** | Production-oriented RAG (Retrieval-Augmented Generation) backend: ingest documents into knowledge bases, chunk + embed, retrieve via pgvector, serve answers through a versioned FastAPI API |
 | **Primary package** | `backend/` (Python app managed with **uv**) |
 | **Current phase** | **Phase 4.5.1 complete** — Celery/Redis background document ingestion. Next: later roadmap (memory / frontend / etc.). |
-| **Git status** | `main` tracking `origin/main`; Phase 4.5.1 commit pending push this task |
+| **Git status** | `main` @ `3e8d7ed` tracking `origin/main` (Phase 4.5.1 pushed) |
 
 ### Technology stack (verified)
 
