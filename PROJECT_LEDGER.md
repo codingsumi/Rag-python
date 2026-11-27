@@ -6,8 +6,8 @@
 > Never store API keys, passwords, tokens, or database credentials in this file.
 
 **Ledger created:** 2026-11-26  
-**Last updated:** 2026-11-28 (Phase 4.5.1 complete)  
-**Codebase inspected:** `backend/` + root `PROJECT_LEDGER.md` (primary docs = ledger + `backend/README.md`)
+**Last updated:** 2026-11-28 (Phase 5.1 complete)  
+**Codebase inspected:** `backend/` + `frontend/` + root `PROJECT_LEDGER.md`
 
 ---
 
@@ -17,9 +17,9 @@
 |---|---|
 | **Project name** | SumitRag |
 | **Purpose** | Production-oriented RAG (Retrieval-Augmented Generation) backend: ingest documents into knowledge bases, chunk + embed, retrieve via pgvector, serve answers through a versioned FastAPI API |
-| **Primary package** | `backend/` (Python app managed with **uv**) |
-| **Current phase** | **Phase 4.5.1 complete** — Celery/Redis background document ingestion. Next: later roadmap (memory / frontend / etc.). |
-| **Git status** | `main` @ `3e8d7ed` tracking `origin/main` (Phase 4.5.1 pushed) |
+| **Primary package** | `backend/` (uv + FastAPI); `frontend/` (Next.js App Router) |
+| **Current phase** | **Phase 5.1 complete** — frontend foundation & authentication. Next: KB CRUD UI (5.2). |
+| **Git status** | `main` tracking `origin/main` |
 
 ### Technology stack (verified)
 
@@ -40,11 +40,17 @@
 | Embeddings | OpenAI SDK **3.60.0**; `text-embedding-3-small`, **1536** dims, cosine; service-layer batch + pgvector persist |
 | Auth | **bcrypt** + **PyJWT** access; opaque refresh cookies (SHA-256 in DB); `/auth/{register,login,refresh,logout,me}` |
 | Task queue | **Celery** + **Redis** broker/result; upload enqueues `ingest_document` by document UUID |
+| Frontend | **Next.js 16** App Router, TypeScript, Tailwind v4, shadcn/ui, RHF + Zod, Vitest |
 
 ### Architecture overview
 
 ```text
 SumitRag/
+├── frontend/                # Next.js UI (Phase 5+)
+│   ├── src/app/             # Routes: /, /login, /register, /dashboard
+│   ├── src/components/      # Auth, layout, dashboard, shadcn ui
+│   ├── src/lib/api/         # Typed client + auth endpoints
+│   └── src/lib/auth/        # In-memory access token + AuthProvider
 └── backend/
     ├── app/
     │   ├── main.py              # create_app() factory + uvicorn entry
@@ -117,9 +123,13 @@ SumitRag/
 - [x] **4.4.3** Streaming responses (SSE) — completed 2026-11-28
 - [x] **4.5.1** Background document ingestion (Celery + Redis) — completed 2026-11-28
 
+### Phase 5 — Frontend
+
+- [x] **5.1** Frontend foundation & authentication — completed 2026-11-28
+
 ### Later
 
-- [ ] Frontend / additional services — not started (no frontend tree present)
+- [ ] Additional frontend features / memory / OCR / S3 — not started
 
 ---
 
@@ -783,6 +793,38 @@ SumitRag/
 
 ---
 
+### 5.1 — Frontend Foundation & Authentication (2026-11-28)
+
+1. **Goal**  
+   Scaffold Next.js UI and integrate with existing FastAPI auth (register/login/me/refresh/logout).
+
+2. **Stack**  
+   - Next.js **16.4.6** App Router, React 19, TypeScript, Tailwind CSS **4**, shadcn/ui (radix-nova).  
+   - React Hook Form + Zod; Vitest + Testing Library.
+
+3. **Auth integration**  
+   - Access JWT in **memory** only (`token-store`); refresh via HttpOnly cookie + `credentials: "include"`.  
+   - Central `apiRequest` with single-flight refresh on 401; no infinite retry loop.  
+   - `AuthProvider` restores session via refresh → `/me`; `AuthGuard` / `GuestGuard` for routes.  
+   - Register creates account then redirects to login (backend register does not issue tokens).
+
+4. **UI**  
+   - Light theme, indigo accents; login/register shells; dashboard welcome + empty KB/chat placeholders + disabled create CTA; user menu logout.  
+   - No KB CRUD / upload / chat in this phase.
+
+5. **Config**  
+   - `frontend/.env.example` → `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000`.  
+   - Backend CORS already allows `localhost:3000` / `127.0.0.1:3000` — **unchanged**.
+
+6. **Validation**  
+   - Frontend: **23** Vitest tests passed; ESLint clean; `tsc --noEmit` clean; `next build` succeeded.  
+   - Backend suite not re-run (no backend code changes).
+
+7. **Out of scope (honored)**  
+   - KB CRUD, document upload, chat UI, streaming, conversation memory, OCR.
+
+---
+
 ## D. Technical Decisions Log
 
 | Date | Decision | Reason | Status |
@@ -850,6 +892,9 @@ SumitRag/
 | 2026-11-28 | Atomic status claim for processing | Safe duplicate task delivery; no double-embed races | Active |
 | 2026-11-28 | Upload succeeds if Redis enqueue fails | Prefer orphan pending docs over failed uploads | Active |
 | 2026-11-28 | Retryable embeds → `pending` + Celery retry | Recover transient provider errors without losing claim safety | Active |
+| 2026-11-28 | Frontend in `frontend/` Next.js App Router | Separate from uv backend; standard SaaS split | Active |
+| 2026-11-28 | Access token in memory; refresh cookie-only | Match FastAPI auth; avoid localStorage refresh | Active |
+| 2026-11-28 | Keep backend CORS defaults for :3000 | Already correct for local Next.js | Active |
 
 ---
 
@@ -1146,8 +1191,8 @@ Always treat “reported” as historical unless re-run in the current task.
 
 ### Next recommended step
 
-1. Later roadmap (not started): conversation memory; HNSW/ANN; OCR; S3 storage; frontend.  
-2. Optional ops: live Redis/Celery worker smoke once Docker socket access is available.
+1. **Phase 5.2** — Knowledge Base CRUD UI against existing `/api/v1/knowledge-bases` APIs.  
+2. Later: document upload UI; chat UI; memory; HNSW; OCR; S3.
 
 ### Known issues / gaps
 
@@ -1206,6 +1251,8 @@ Always treat “reported” as historical unless re-run in the current task.
 | 2026-11-28 | **Phase 4.4.3 complete**: `/messages/stream` SSE; stream_answer + citation extract; **240 tests** (+1 skip); no migration |
 | 2026-11-28 | **Phase 4.5.1 started**: Celery/Redis background document ingestion |
 | 2026-11-28 | **Phase 4.5.1 complete**: migration `86e30aa2fbfa`; upload enqueue + status API; **254 tests** (+1 skip) |
+| 2026-11-28 | **Phase 5.1 started**: Next.js frontend foundation & authentication |
+| 2026-11-28 | **Phase 5.1 complete**: `frontend/` Next.js auth + dashboard; **23** Vitest tests; build/lint/typecheck clean |
 
 ---
 

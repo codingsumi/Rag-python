@@ -29,6 +29,10 @@ docker exec sumitrag-db psql -U sumitrag -d sumitrag -c \
 # Run the API (reload = auto-restart on code changes)
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
+# Frontend (Phase 5+): from repo root → frontend/
+#   cp .env.example .env.local && npm install && npm run dev
+# CORS defaults already allow http://localhost:3000
+
 # Run tests
 uv run pytest
 
