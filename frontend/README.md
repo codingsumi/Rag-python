@@ -1,6 +1,6 @@
 # SumitRag Frontend
 
-Next.js App Router UI for SumitRag (Phase 5.1: foundation & authentication).
+Next.js App Router UI for SumitRag (Phase 5.1 auth + Phase 5.2 knowledge bases).
 
 ## Stack
 
@@ -40,6 +40,10 @@ Backend CORS already allows `http://localhost:3000` and `http://127.0.0.1:3000`.
 - Session restore on load: call refresh → `/me`.
 - 401 on authenticated requests: single shared refresh attempt, then retry once (no infinite loop).
 
+## Knowledge bases
+
+Dashboard lists owned knowledge bases via `/api/v1/knowledge-bases` with pagination, create/edit/delete dialogs, and a detail page. Document count is not shown yet (backend response has no count field).
+
 ## Routes
 
 | Path | Access |
@@ -47,6 +51,7 @@ Backend CORS already allows `http://localhost:3000` and `http://127.0.0.1:3000`.
 | `/` | Redirects to dashboard or login |
 | `/login` | Guest |
 | `/register` | Guest |
-| `/dashboard` | Authenticated |
+| `/dashboard` | Authenticated KB list + empty chats placeholder |
+| `/dashboard/knowledge-bases/[id]` | Authenticated KB detail |
 
-Knowledge Base CRUD, document upload, and chat UI are **out of scope** for Phase 5.1.
+Document upload and chat UI are out of scope until later phases.

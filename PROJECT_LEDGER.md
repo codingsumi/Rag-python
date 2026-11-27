@@ -6,7 +6,7 @@
 > Never store API keys, passwords, tokens, or database credentials in this file.
 
 **Ledger created:** 2026-11-26  
-**Last updated:** 2026-11-28 (Phase 5.1 complete)  
+**Last updated:** 2026-11-28 (Phase 5.2 complete)  
 **Codebase inspected:** `backend/` + `frontend/` + root `PROJECT_LEDGER.md`
 
 ---
@@ -18,7 +18,7 @@
 | **Project name** | SumitRag |
 | **Purpose** | Production-oriented RAG (Retrieval-Augmented Generation) backend: ingest documents into knowledge bases, chunk + embed, retrieve via pgvector, serve answers through a versioned FastAPI API |
 | **Primary package** | `backend/` (uv + FastAPI); `frontend/` (Next.js App Router) |
-| **Current phase** | **Phase 5.1 complete** — frontend foundation & authentication. Next: KB CRUD UI (5.2). |
+| **Current phase** | **Phase 5.2 complete** — Knowledge Base management UI. Next: document upload UI. |
 | **Git status** | `main` tracking `origin/main` |
 
 ### Technology stack (verified)
@@ -126,10 +126,11 @@ SumitRag/
 ### Phase 5 — Frontend
 
 - [x] **5.1** Frontend foundation & authentication — completed 2026-11-28
+- [x] **5.2** Knowledge Base management UI — completed 2026-11-28
 
 ### Later
 
-- [ ] Additional frontend features / memory / OCR / S3 — not started
+- [ ] Document upload UI / chat UI / memory / OCR / S3 — not started
 
 ---
 
@@ -825,6 +826,28 @@ SumitRag/
 
 ---
 
+### 5.2 — Knowledge Base Management UI (2026-11-28)
+
+1. **Goal**  
+   Full Knowledge Base CRUD UI against existing FastAPI endpoints.
+
+2. **API client**  
+   - `src/lib/api/knowledge-bases.ts` typed to backend schemas (`items/total/skip/limit`).  
+   - Reuses `apiRequest` + Bearer auth + refresh behavior.
+
+3. **UI**  
+   - Dashboard paginated list; create/edit/delete dialogs; detail at `/dashboard/knowledge-bases/[id]`.  
+   - Empty state, skeletons, toasts; 401 → logout + login redirect.  
+   - Document count omitted (not in API response).
+
+4. **Validation**  
+   - Frontend: **42** Vitest tests; ESLint/typecheck/`next build` clean.
+
+5. **Out of scope (honored)**  
+   - Document upload, ingestion UI, chat, streaming, memory.
+
+---
+
 ## D. Technical Decisions Log
 
 | Date | Decision | Reason | Status |
@@ -895,6 +918,7 @@ SumitRag/
 | 2026-11-28 | Frontend in `frontend/` Next.js App Router | Separate from uv backend; standard SaaS split | Active |
 | 2026-11-28 | Access token in memory; refresh cookie-only | Match FastAPI auth; avoid localStorage refresh | Active |
 | 2026-11-28 | Keep backend CORS defaults for :3000 | Already correct for local Next.js | Active |
+| 2026-11-28 | KB UI omits document count | Backend `KnowledgeBaseResponse` has no count field | Active |
 
 ---
 
@@ -1191,8 +1215,8 @@ Always treat “reported” as historical unless re-run in the current task.
 
 ### Next recommended step
 
-1. **Phase 5.2** — Knowledge Base CRUD UI against existing `/api/v1/knowledge-bases` APIs.  
-2. Later: document upload UI; chat UI; memory; HNSW; OCR; S3.
+1. **Phase 5.3** — Document upload UI (and ingestion status).  
+2. Later: chat UI; memory; HNSW; OCR; S3.
 
 ### Known issues / gaps
 
@@ -1253,6 +1277,8 @@ Always treat “reported” as historical unless re-run in the current task.
 | 2026-11-28 | **Phase 4.5.1 complete**: migration `86e30aa2fbfa`; upload enqueue + status API; **254 tests** (+1 skip) |
 | 2026-11-28 | **Phase 5.1 started**: Next.js frontend foundation & authentication |
 | 2026-11-28 | **Phase 5.1 complete**: `frontend/` Next.js auth + dashboard; **23** Vitest tests; build/lint/typecheck clean |
+| 2026-11-28 | **Phase 5.2 started**: Knowledge Base management UI |
+| 2026-11-28 | **Phase 5.2 complete**: KB list/create/edit/delete/detail UI; **42** Vitest tests |
 
 ---
 
