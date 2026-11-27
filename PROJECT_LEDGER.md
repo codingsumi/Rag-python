@@ -6,7 +6,7 @@
 > Never store API keys, passwords, tokens, or database credentials in this file.
 
 **Ledger created:** 2026-11-26  
-**Last updated:** 2026-11-28 (Phase 4.4.2 complete)  
+**Last updated:** 2026-11-28 (Phase 4.4.3 complete)  
 **Codebase inspected:** `backend/` + root `PROJECT_LEDGER.md` (primary docs = ledger + `backend/README.md`)
 
 ---
@@ -18,7 +18,7 @@
 | **Project name** | SumitRag |
 | **Purpose** | Production-oriented RAG (Retrieval-Augmented Generation) backend: ingest documents into knowledge bases, chunk + embed, retrieve via pgvector, serve answers through a versioned FastAPI API |
 | **Primary package** | `backend/` (Python app managed with **uv**) |
-| **Current phase** | **Phase 4.4.2 complete** — next: streaming / history (4.4.3). |
+| **Current phase** | **Phase 4.4.3 complete** — SSE streaming; next: memory/summarization or ingest wiring. |
 
 
 | **Git status** | Local repo under `backend/`; **no commits yet** (all files untracked as of ledger init) |
@@ -115,7 +115,7 @@ SumitRag/
 - [x] **4.3.4** Vector similarity search & retrieval — completed 2026-11-27
 - [x] **4.4.1** RAG answer generation service — completed 2026-11-27
 - [x] **4.4.2** Chat sessions & HTTP APIs — completed 2026-11-28
-- [ ] **4.4.3** Streaming / history (later)
+- [x] **4.4.3** Streaming responses (SSE) — completed 2026-11-28
 
 ### Later
 
@@ -711,6 +711,35 @@ SumitRag/
 
 ---
 
+### 4.4.3 — Streaming Responses SSE (2026-11-28)
+
+1. **What was implemented**  
+   SSE endpoint `POST /api/v1/chat/sessions/{id}/messages/stream`; `stream_answer` / LLM `stream_answer_text` + post-stream citation extract; chat stream orchestration with disconnect-safe persistence. Non-streaming endpoint unchanged. **No** migration, WebSockets, memory, or frontend.
+
+2. **Important files**  
+   - Created: `app/services/chat_stream.py`, `tests/test_chat_stream.py`  
+   - Updated: `app/rag/{llm,service,models,prompts,__init__}.py`, `app/api/routes/chat.py`, `tests/test_rag_generation.py`, `backend/README.md`, `PROJECT_LEDGER.md`
+
+3. **SSE events** — `start` → `token`* → `citation`* → `complete` | `error`. Headers: `text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`.
+
+4. **Persistence**  
+   - User message once before tokens.  
+   - Assistant + citations only after successful completion.  
+   - Disconnect/cancel/provider error → no assistant row; user message kept.
+
+5. **Database / migrations** — none; Alembic head remains **`44a69bb2c5d7`**.
+
+6. **Tests / validation (verified this task)**  
+   - `uv run pytest` → **240 passed**, **1 skipped**  
+   - Ruff check + format → **All checks passed**  
+   - `alembic current` → **`44a69bb2c5d7 (head)`**
+
+7. **Limitations**  
+   - Citation extract is a second structured LLM call after the text stream.  
+   - No WebSockets / conversation memory.
+
+---
+
 ## D. Technical Decisions Log
 
 | Date | Decision | Reason | Status |
@@ -771,6 +800,8 @@ SumitRag/
 | 2026-11-28 | Chat tables + HTTP compose `generate_answer` | Persist turns/citations; reuse RAG service | Active |
 | 2026-11-28 | Uniform 404 for missing/unauthorized sessions | Avoid session existence leaks across users | Active |
 | 2026-11-28 | Persist user message before RAG; 502 on failure | Keep user turn; do not invent assistant text | Active |
+| 2026-11-28 | SSE stream text then citation extract call | Token UX without mid-stream JSON parsing | Active |
+| 2026-11-28 | Persist assistant only on SSE `complete` | Avoid partial/incomplete assistant rows | Active |
 
 ---
 
@@ -828,7 +859,7 @@ SumitRag/
 - Vector ANN indexes (HNSW / IVFFlat)
 - Soft-delete columns
 - Automatic upload→ingest worker wiring (service exists; not triggered yet)
-- Chat streaming / conversation summarization
+- Conversation memory / summarization (SSE streaming shipped in 4.4.3)
 
 ---
 
@@ -860,6 +891,7 @@ SumitRag/
 | GET | `/api/v1/chat/sessions/{id}` | Session + paginated messages | Bearer JWT | Implemented |
 | DELETE | `/api/v1/chat/sessions/{id}` | Delete session + messages | Bearer JWT | Implemented |
 | POST | `/api/v1/chat/sessions/{id}/messages` | User message → RAG → assistant | Bearer JWT | Implemented |
+| POST | `/api/v1/chat/sessions/{id}/messages/stream` | Same turn via SSE tokens | Bearer JWT | Implemented |
 | — | `/docs`, `/redoc` | OpenAPI UIs (FastAPI default) | None | Available |
 
 Text extraction → chunking → embedding persistence → vector search (4.3.1–4.3.4) are service-layer only — no ingestion/search HTTP or RAG chat yet.
@@ -911,7 +943,18 @@ Versions from `uv pip list` / `pyproject.toml` as of **2026-11-26** (verified).
 
 ## H. Testing and Quality
 
-### Latest verification — Phase 4.4.2 (2026-11-28) — **verified**
+### Latest verification — Phase 4.4.3 (2026-11-28) — **verified**
+
+| Check | Result |
+|---|---|
+| `uv run pytest` | **240 passed**, **1 skipped** |
+| `uv run ruff check app tests` | **All checks passed** |
+| `uv run ruff format --check app tests` | **All checks passed** |
+| `uv run alembic current` | **`44a69bb2c5d7 (head)`** (unchanged) |
+| Live OpenAI smoke | **Skipped** (streaming mocked; no API key) |
+| Secrets staged | **No** (`.env` not committed) |
+
+### Prior verification — Phase 4.4.2 (2026-11-28) — **verified**
 
 | Check | Result |
 |---|---|
@@ -1041,7 +1084,8 @@ Versions from `uv pip list` / `pyproject.toml` as of **2026-11-26** (verified).
 | After 4.3.3 | **174** | Verified |
 | After 4.3.4 | **183** | Verified |
 | After 4.4.1 | **209** (+1 skipped) | Verified |
-| After 4.4.2 | **228** (+1 skipped) | **Verified** this task |
+| After 4.4.2 | **228** (+1 skipped) | Verified |
+| After 4.4.3 | **240** (+1 skipped) | **Verified** this task |
 
 Always treat “reported” as historical unless re-run in the current task.
 
@@ -1051,8 +1095,8 @@ Always treat “reported” as historical unless re-run in the current task.
 
 ### Next recommended step
 
-1. **Phase 4.4.3** — Streaming (SSE/WebSocket) and/or richer conversation history UX.  
-2. Later: wire ingestion HTTP; HNSW; OCR; S3.
+1. Conversation memory / summarization, or wire upload→ingest HTTP/workers.  
+2. Later: HNSW ANN index; OCR; S3 storage backend; frontend.
 
 ### Known issues / gaps
 
@@ -1108,6 +1152,8 @@ Always treat “reported” as historical unless re-run in the current task.
 | 2026-11-27 | **Phase 4.4.1 complete**: `generate_answer`; tiktoken context; grounded `gpt-4o-mini`; **209 tests** (+1 skip); no migration |
 | 2026-11-28 | **Phase 4.4.2 started**: chat sessions/messages models + authenticated HTTP APIs |
 | 2026-11-28 | **Phase 4.4.2 complete**: migration `44a69bb2c5d7`; chat CRUD + RAG messages; **228 tests** (+1 skip) |
+| 2026-11-28 | **Phase 4.4.3 started**: SSE streaming chat responses |
+| 2026-11-28 | **Phase 4.4.3 complete**: `/messages/stream` SSE; stream_answer + citation extract; **240 tests** (+1 skip); no migration |
 
 ---
 

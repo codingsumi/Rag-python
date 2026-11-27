@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.dependencies.auth import get_current_user
 from app.api.dependencies.providers import get_embedding_provider, get_llm_client
@@ -25,8 +27,15 @@ from app.schemas.chat import (
     ChatSessionResponse,
 )
 from app.services import chat as chat_service
+from app.services.chat_stream import stream_message_events
 
 router = APIRouter(prefix="/chat/sessions", tags=["chat"])
+
+_SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+}
 
 
 def _session_not_found() -> HTTPException:
@@ -185,4 +194,52 @@ async def create_chat_message(
     return ChatMessageExchangeResponse(
         user_message=ChatMessageResponse.from_orm_message(user_message),
         assistant_message=ChatMessageResponse.from_orm_message(assistant_message),
+    )
+
+
+@router.post("/{session_id}/messages/stream")
+async def stream_chat_message(
+    session_id: uuid.UUID,
+    payload: ChatMessageCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    embedding_provider: EmbeddingProvider = Depends(get_embedding_provider),
+    llm_client: OpenAILLMClient = Depends(get_llm_client),
+    settings: Settings = Depends(get_settings),
+) -> StreamingResponse:
+    """Stream a grounded assistant reply via Server-Sent Events."""
+    chat_session = await chat_service.get_owned_session(
+        db,
+        owner_id=current_user.id,
+        session_id=session_id,
+    )
+    if chat_session is None:
+        raise _session_not_found()
+
+    # Capture IDs before the request DB session closes with the response.
+    owned_session_id = chat_session.id
+    knowledge_base_id = chat_session.knowledge_base_id
+    session_factory: async_sessionmaker[AsyncSession] = (
+        request.app.state.session_factory
+    )
+
+    async def event_generator() -> AsyncIterator[str]:
+        async for frame in stream_message_events(
+            session_factory=session_factory,
+            owner=current_user,
+            chat_session_id=owned_session_id,
+            knowledge_base_id=knowledge_base_id,
+            payload=payload,
+            embedding_provider=embedding_provider,
+            llm_client=llm_client,
+            settings=settings,
+            is_disconnected=request.is_disconnected,
+        ):
+            yield frame
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers=_SSE_HEADERS,
     )

@@ -276,7 +276,23 @@ Authenticated HTTP under `/api/v1/chat/sessions`. User identity comes only from 
 
 **Persistence:** `chat_sessions` + `chat_messages` (Alembic `44a69bb2c5d7`). Assistant citations and model/usage diagnostics are stored in JSONB. If RAG generation fails after the user message is saved, the API returns **502** and the user turn remains.
 
-**Not included yet:** SSE/WebSocket streaming, conversation memory, frontend.
+### Streaming (SSE)
+
+`POST /api/v1/chat/sessions/{session_id}/messages/stream` — same auth/ownership rules as the non-streaming message endpoint.
+
+| Event | Payload (JSON) | When |
+|-------|----------------|------|
+| `start` | `session_id`, `user_message_id`, `model` | After user message is persisted |
+| `token` | `text` | Each answer delta |
+| `citation` | citation object | After stream + validated citations |
+| `complete` | ids, `answer`, `citations`, `metadata` | After assistant row is persisted |
+| `error` | `message` | Failures (generic; no secrets) |
+
+Headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`.
+
+**Behavior:** user message persisted once; assistant persisted only on successful `complete`. Client disconnect / cancellation / provider errors do **not** save a partial assistant. Empty retrieval streams the no-context message without calling the LLM. Non-streaming `POST .../messages` remains available.
+
+**Not included yet:** WebSockets, conversation memory/summarization, frontend.
 
 ### Running tests
 
