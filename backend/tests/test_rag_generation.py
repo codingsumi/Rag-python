@@ -34,12 +34,13 @@ from app.rag.exceptions import (
     LLMTimeoutError,
 )
 from app.rag.llm import OpenAILLMClient
-from app.rag.models import LLMGroundedAnswer
+from app.rag.models import LLMCitationIds, LLMGroundedAnswer
 from app.rag.prompts import SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION, build_user_prompt
 from app.rag.service import (
     NO_CONTEXT_ANSWER,
     generate_answer,
     resolve_citations,
+    stream_answer,
     validate_question,
 )
 from app.retrieval.exceptions import InvalidQueryError
@@ -321,6 +322,106 @@ async def test_llm_successful_parse(mock_openai: MagicMock) -> None:
     assert messages[0]["role"] == "system"
     assert messages[0]["content"] == SYSTEM_PROMPT
     assert "What are widgets?" in messages[1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_llm_stream_answer_text_tokens(mock_openai: MagicMock) -> None:
+    async def _stream() -> object:
+        yield SimpleNamespace(
+            usage=None,
+            choices=[
+                SimpleNamespace(
+                    finish_reason=None,
+                    delta=SimpleNamespace(content="Hello "),
+                )
+            ],
+        )
+        yield SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=3, completion_tokens=2, total_tokens=5),
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    delta=SimpleNamespace(content="world"),
+                )
+            ],
+        )
+
+    mock_openai.chat.completions.create = AsyncMock(return_value=_stream())
+    client = OpenAILLMClient(_settings(), client=mock_openai)
+    tokens: list[str] = []
+    done: object | None = None
+    async for event in client.stream_answer_text(
+        question="Hi?",
+        context_text="[chunk]\nHello world",
+    ):
+        if event[0] == "token":
+            tokens.append(str(event[1]))
+        elif event[0] == "done":
+            done = event[1]
+    assert "".join(tokens) == "Hello world"
+    assert done is not None
+    answer, usage, finish = done  # type: ignore[misc]
+    assert answer == "Hello world"
+    assert usage is not None
+    assert usage.total_tokens == 5
+    assert finish == "stop"
+    call_kwargs = mock_openai.chat.completions.create.await_args.kwargs
+    assert call_kwargs["stream"] is True
+    assert call_kwargs["messages"][0]["content"] != SYSTEM_PROMPT
+
+
+@pytest.mark.asyncio
+async def test_llm_extract_citation_ids(mock_openai: MagicMock) -> None:
+    cid = str(uuid.uuid4())
+    parsed = LLMCitationIds(citation_chunk_ids=[cid])
+    message = SimpleNamespace(parsed=parsed, content=None, refusal=None)
+    choice = SimpleNamespace(message=message, finish_reason="stop")
+    mock_openai.chat.completions.parse.return_value = SimpleNamespace(
+        choices=[choice],
+        usage=None,
+    )
+    client = OpenAILLMClient(_settings(), client=mock_openai)
+    ids = await client.extract_citation_ids(
+        question="q",
+        answer="a",
+        context_text=f"chunk_id={cid}",
+    )
+    assert ids == [cid]
+    assert (
+        mock_openai.chat.completions.parse.await_args.kwargs["response_format"]
+        is LLMCitationIds
+    )
+
+
+@pytest.mark.asyncio
+async def test_stream_answer_no_context_skips_llm(mock_openai: MagicMock) -> None:
+    session = AsyncMock(spec=AsyncSession)
+    embed = FakeEmbeddingProvider()
+    llm = OpenAILLMClient(_settings(), client=mock_openai)
+    with patch(
+        "app.rag.service.search_knowledge_base",
+        new_callable=AsyncMock,
+        return_value=SimpleNamespace(hits=()),
+    ):
+        events = [
+            event
+            async for event in stream_answer(
+                session,
+                question="Anything?",
+                knowledge_base_id=uuid.uuid4(),
+                embedding_provider=embed,
+                llm_client=llm,
+                settings=_settings(),
+            )
+        ]
+    assert len(events) == 2
+    assert events[0].type == "token"
+    assert events[0].text == NO_CONTEXT_ANSWER
+    assert events[1].type == "result"
+    assert events[1].result is not None
+    assert events[1].result.no_context is True
+    mock_openai.chat.completions.create.assert_not_called()
+    mock_openai.chat.completions.parse.assert_not_called()
 
 
 @pytest.mark.asyncio

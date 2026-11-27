@@ -16,6 +16,12 @@ class LLMGroundedAnswer(BaseModel):
     citation_chunk_ids: list[str] = Field(default_factory=list)
 
 
+class LLMCitationIds(BaseModel):
+    """Structured citation-only payload used after streaming the answer."""
+
+    citation_chunk_ids: list[str] = Field(default_factory=list)
+
+
 @dataclass(frozen=True, slots=True)
 class Citation:
     """Source citation derived from an actual retrieved chunk."""
@@ -85,3 +91,12 @@ class RagAnswerResult:
     finish_reason: str | None = None
     no_context: bool = False
     prompt_version: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RagStreamEvent:
+    """Incremental event from ``stream_answer`` (chat maps these to SSE)."""
+
+    type: str  # token | result
+    text: str | None = None
+    result: RagAnswerResult | None = None
