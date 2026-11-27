@@ -9,6 +9,12 @@ from app.core.constants import (
     EMBEDDING_DISTANCE_METRIC,
     EMBEDDING_MODEL,
     EMBEDDING_PROVIDER,
+    LLM_MAX_RETRIES,
+    LLM_MODEL,
+    LLM_TEMPERATURE,
+    LLM_TIMEOUT,
+    RAG_MAX_CONTEXT_TOKENS,
+    RAG_MAX_QUESTION_LENGTH,
 )
 
 
@@ -78,6 +84,22 @@ class Settings(BaseSettings):
     chunk_size: int = 1000
     chunk_overlap: int = 150
     chunk_min_size: int = 50
+
+    # Vector retrieval (cosine distance via pgvector <=> ).
+    retrieval_default_top_k: int = 5
+    retrieval_max_top_k: int = 50
+    # Minimum cosine similarity (1 - distance). None = no threshold filter.
+    retrieval_similarity_threshold: float | None = None
+    retrieval_max_query_length: int = 2000
+
+    # Chat LLM for RAG answer generation (not the embedding model).
+    llm_model: str = LLM_MODEL
+    llm_temperature: float = LLM_TEMPERATURE
+    llm_timeout: float = LLM_TIMEOUT
+    llm_max_retries: int = LLM_MAX_RETRIES
+    # Context packing budget (tiktoken o200k_base tokens).
+    rag_max_context_tokens: int = RAG_MAX_CONTEXT_TOKENS
+    rag_max_question_length: int = RAG_MAX_QUESTION_LENGTH
 
     @property
     def sqlalchemy_database_url(self) -> str:

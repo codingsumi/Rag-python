@@ -215,7 +215,61 @@ Service-layer only (`app/embeddings/`, `app/services/chunk_persistence.py`, `pro
 
 **Costs / rate limits:** each chunk is sent to OpenAI; reprocessing increases token usage. Transient 429/timeouts retry; auth/invalid requests do not.
 
-**Not included yet:** similarity search API, RAG chat, OCR, automatic upload ingestion, background workers.
+## Vector similarity search
+
+Service-layer retrieval in `app/retrieval/`: query → existing OpenAI embedding provider → pgvector cosine-distance search (`<=>`) scoped to one Knowledge Base → top-K structured hits.
+
+| Setting | Default | Notes |
+|---------|---------|-------|
+| `RETRIEVAL_DEFAULT_TOP_K` | `5` | |
+| `RETRIEVAL_MAX_TOP_K` | `50` | Hard ceiling |
+| `RETRIEVAL_SIMILARITY_THRESHOLD` | _(unset)_ | Min **similarity** (`1 - distance`); omit for no filter |
+| `RETRIEVAL_MAX_QUERY_LENGTH` | `2000` | Characters |
+
+**Distance vs similarity:** pgvector `<=>` returns **cosine distance** (lower = closer). Results include both `cosine_distance` and `similarity_score = 1 - cosine_distance`. Thresholds are always interpreted as **similarity**, never as raw distance.
+
+**Isolation:** every search joins `document_chunks` → `documents` and filters `knowledge_base_id`. Optional `document_ids` further narrows. Callers that expose HTTP must verify KB ownership before calling `search_knowledge_base`. Storage paths and secrets are stripped from metadata.
+
+**Indexing:** rely on existing `ix_documents_knowledge_base_id` and `ix_document_chunks_document_id` for filtered scans. No HNSW/IVFFlat yet — add a cosine `vector_cosine_ops` ANN index via Alembic when the chunk corpus is large enough that exact search becomes slow.
+
+**Not included yet:** chat HTTP endpoints, streaming, conversation history, hybrid keyword search, reranking, automatic upload ingestion, background workers.
+
+## RAG answer generation
+
+Service-layer only (`app/rag/`). Flow:
+
+`question + knowledge_base_id → search_knowledge_base → context builder (tiktoken budget) → OpenAI chat LLM → answer + validated citations`
+
+| Setting | Default | Notes |
+|---------|---------|-------|
+| `LLM_MODEL` | `gpt-4o-mini` | Chat model (separate from `EMBEDDING_MODEL`) |
+| `LLM_TEMPERATURE` | `0.0` | |
+| `LLM_TIMEOUT` | `60` | Seconds |
+| `LLM_MAX_RETRIES` | `3` | Transient backoff |
+| `RAG_MAX_CONTEXT_TOKENS` | `6000` | Packed context budget (`tiktoken` `o200k_base`) |
+| `RAG_MAX_QUESTION_LENGTH` | `2000` | Characters |
+| `OPENAI_API_KEY` | _(empty)_ | Shared with embeddings; required for live LLM calls |
+
+**No-context:** if retrieval returns zero hits (including after the Phase 4.3.4 similarity threshold), the service returns a fixed message and **does not** call the LLM.
+
+**Context budget:** highest-ranked unique chunks first; stop when the next chunk would exceed `RAG_MAX_CONTEXT_TOKENS`. Source text is not rewritten. Identical `chunk_id`s are de-duplicated.
+
+**Citations:** built only from retrieved chunk metadata (`document_id`, `chunk_id`, page/section fields when present). LLM-supplied chunk IDs are validated against the packed context; unknowns and duplicates are dropped — never fabricated.
+
+**Isolation:** retrieval remains KB-scoped. Callers that expose HTTP must verify Knowledge Base ownership before `generate_answer`.
+
+**Not included yet:** chat/session models, HTTP chat routes, SSE/WebSocket streaming, conversation memory, agents/tools.
+
+### Running tests
+
+```bash
+cd backend
+uv run pytest
+uv run ruff check app tests
+uv run ruff format --check app tests
+```
+
+LLM calls are mocked in unit/integration tests. Live OpenAI smoke runs only when `OPENAI_API_KEY` is set.
 
 ## Project layout
 
@@ -233,6 +287,8 @@ backend/
 │   ├── services/        # Auth, tokens, KBs, documents, chunk persistence, ingestion
 │   ├── document_processing/  # Extractors + character chunking
 │   ├── embeddings/      # OpenAI embedding provider + batch service
+│   ├── retrieval/       # KB-scoped pgvector cosine search
+│   ├── rag/             # Grounded answer generation + citations
 │   └── storage/         # Local (S3-ready) object storage backends
 ├── storage/uploads/     # Local uploads (gitignored; configure via LOCAL_STORAGE_DIR)
 ├── alembic/
