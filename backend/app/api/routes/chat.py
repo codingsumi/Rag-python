@@ -1,0 +1,188 @@
+"""Authenticated chat session and message routes."""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.dependencies.auth import get_current_user
+from app.api.dependencies.providers import get_embedding_provider, get_llm_client
+from app.core.config import Settings, get_settings
+from app.db.session import get_db
+from app.embeddings.base import EmbeddingProvider
+from app.models.user import User
+from app.rag.llm import OpenAILLMClient
+from app.schemas.chat import (
+    ChatMessageCreate,
+    ChatMessageExchangeResponse,
+    ChatMessageListResponse,
+    ChatMessageResponse,
+    ChatSessionCreate,
+    ChatSessionDetailResponse,
+    ChatSessionListResponse,
+    ChatSessionResponse,
+)
+from app.services import chat as chat_service
+
+router = APIRouter(prefix="/chat/sessions", tags=["chat"])
+
+
+def _session_not_found() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Chat session not found",
+    )
+
+
+def _kb_not_found() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Knowledge base not found",
+    )
+
+
+@router.post(
+    "",
+    response_model=ChatSessionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_chat_session(
+    payload: ChatSessionCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ChatSessionResponse:
+    """Create a chat session for an owned Knowledge Base."""
+    try:
+        chat_session = await chat_service.create_session(
+            db,
+            owner=current_user,
+            payload=payload,
+        )
+    except chat_service.KnowledgeBaseNotFoundError:
+        raise _kb_not_found() from None
+    return ChatSessionResponse.model_validate(chat_session)
+
+
+@router.get("", response_model=ChatSessionListResponse)
+async def list_chat_sessions(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ChatSessionListResponse:
+    """List the current user's chat sessions (newest activity first)."""
+    items, total = await chat_service.list_sessions(
+        db,
+        owner_id=current_user.id,
+        skip=skip,
+        limit=limit,
+    )
+    return ChatSessionListResponse(
+        items=[ChatSessionResponse.model_validate(item) for item in items],
+        total=total,
+        skip=skip,
+        limit=limit,
+    )
+
+
+@router.get("/{session_id}", response_model=ChatSessionDetailResponse)
+async def get_chat_session(
+    session_id: uuid.UUID,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ChatSessionDetailResponse:
+    """Fetch an owned session with a paginated page of messages."""
+    chat_session = await chat_service.get_owned_session(
+        db,
+        owner_id=current_user.id,
+        session_id=session_id,
+    )
+    if chat_session is None:
+        raise _session_not_found()
+
+    messages, total = await chat_service.list_session_messages(
+        db,
+        session_id=chat_session.id,
+        skip=skip,
+        limit=limit,
+    )
+    return ChatSessionDetailResponse(
+        session=ChatSessionResponse.model_validate(chat_session),
+        messages=ChatMessageListResponse(
+            items=[ChatMessageResponse.from_orm_message(item) for item in messages],
+            total=total,
+            skip=skip,
+            limit=limit,
+        ),
+    )
+
+
+@router.delete(
+    "/{session_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_chat_session(
+    session_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> None:
+    """Delete an owned chat session and its messages."""
+    chat_session = await chat_service.get_owned_session(
+        db,
+        owner_id=current_user.id,
+        session_id=session_id,
+    )
+    if chat_session is None:
+        raise _session_not_found()
+    await chat_service.delete_session(db, chat_session=chat_session)
+
+
+@router.post(
+    "/{session_id}/messages",
+    response_model=ChatMessageExchangeResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_chat_message(
+    session_id: uuid.UUID,
+    payload: ChatMessageCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    embedding_provider: EmbeddingProvider = Depends(get_embedding_provider),
+    llm_client: OpenAILLMClient = Depends(get_llm_client),
+    settings: Settings = Depends(get_settings),
+) -> ChatMessageExchangeResponse:
+    """Submit a user message and return the grounded assistant reply."""
+    chat_session = await chat_service.get_owned_session(
+        db,
+        owner_id=current_user.id,
+        session_id=session_id,
+    )
+    if chat_session is None:
+        raise _session_not_found()
+
+    try:
+        user_message, assistant_message = await chat_service.submit_message(
+            db,
+            owner=current_user,
+            chat_session=chat_session,
+            payload=payload,
+            embedding_provider=embedding_provider,
+            llm_client=llm_client,
+            settings=settings,
+        )
+    except chat_service.KnowledgeBaseNotFoundError:
+        raise _kb_not_found() from None
+    except chat_service.ChatGenerationError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to generate an answer",
+        ) from None
+
+    return ChatMessageExchangeResponse(
+        user_message=ChatMessageResponse.from_orm_message(user_message),
+        assistant_message=ChatMessageResponse.from_orm_message(assistant_message),
+    )

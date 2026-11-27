@@ -258,7 +258,25 @@ Service-layer only (`app/rag/`). Flow:
 
 **Isolation:** retrieval remains KB-scoped. Callers that expose HTTP must verify Knowledge Base ownership before `generate_answer`.
 
-**Not included yet:** chat/session models, HTTP chat routes, SSE/WebSocket streaming, conversation memory, agents/tools.
+**Not included yet:** SSE/WebSocket streaming, conversation memory/summarization, agents/tools, automatic upload ingestion.
+
+## Chat sessions & APIs
+
+Authenticated HTTP under `/api/v1/chat/sessions`. User identity comes only from the JWT (`get_current_user`); request bodies never supply `user_id`.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/chat/sessions` | Create session for an owned Knowledge Base |
+| `GET` | `/chat/sessions` | List current user's sessions |
+| `GET` | `/chat/sessions/{session_id}` | Session + paginated messages (chronological) |
+| `DELETE` | `/chat/sessions/{session_id}` | Delete session and messages |
+| `POST` | `/chat/sessions/{session_id}/messages` | Persist user message → `generate_answer` → persist assistant + citations |
+
+**Ownership:** session queries filter by authenticated user; creating a session and submitting messages re-check Knowledge Base ownership. Missing and unauthorized resources both return **404**.
+
+**Persistence:** `chat_sessions` + `chat_messages` (Alembic `44a69bb2c5d7`). Assistant citations and model/usage diagnostics are stored in JSONB. If RAG generation fails after the user message is saved, the API returns **502** and the user turn remains.
+
+**Not included yet:** SSE/WebSocket streaming, conversation memory, frontend.
 
 ### Running tests
 
@@ -289,6 +307,7 @@ backend/
 │   ├── embeddings/      # OpenAI embedding provider + batch service
 │   ├── retrieval/       # KB-scoped pgvector cosine search
 │   ├── rag/             # Grounded answer generation + citations
+│   ├── models/          # Includes chat_sessions / chat_messages
 │   └── storage/         # Local (S3-ready) object storage backends
 ├── storage/uploads/     # Local uploads (gitignored; configure via LOCAL_STORAGE_DIR)
 ├── alembic/

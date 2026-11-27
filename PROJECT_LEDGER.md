@@ -6,7 +6,7 @@
 > Never store API keys, passwords, tokens, or database credentials in this file.
 
 **Ledger created:** 2026-11-26  
-**Last updated:** 2026-11-27 (Phase 4.4.1 complete)  
+**Last updated:** 2026-11-28 (Phase 4.4.2 complete)  
 **Codebase inspected:** `backend/` + root `PROJECT_LEDGER.md` (primary docs = ledger + `backend/README.md`)
 
 ---
@@ -18,7 +18,7 @@
 | **Project name** | SumitRag |
 | **Purpose** | Production-oriented RAG (Retrieval-Augmented Generation) backend: ingest documents into knowledge bases, chunk + embed, retrieve via pgvector, serve answers through a versioned FastAPI API |
 | **Primary package** | `backend/` (Python app managed with **uv**) |
-| **Current phase** | **Phase 4.4.1 complete** — next: chat/session HTTP (4.4.2). |
+| **Current phase** | **Phase 4.4.2 complete** — next: streaming / history (4.4.3). |
 
 
 | **Git status** | Local repo under `backend/`; **no commits yet** (all files untracked as of ledger init) |
@@ -54,16 +54,16 @@ SumitRag/
     │   ├── api/                 # Versioned routers (/api/v1)
     │   ├── core/                # Settings, constants, logging
     │   ├── db/                  # DeclarativeBase, async engine, get_db
-    │   ├── models/              # User → KnowledgeBase → Document → DocumentChunk
-│   ├── schemas/             # health, auth, knowledge_base, document
-│   ├── services/            # auth, tokens, knowledge_base, document, upload_validation
+    │   ├── models/              # User → KB → Document/Chunk + ChatSession/Message
+│   ├── schemas/             # health, auth, knowledge_base, document, chat
+│   ├── services/            # auth, tokens, KB, document, chat, upload_validation
 │   ├── document_processing/ # Extractors + character chunking
 │   ├── embeddings/          # OpenAI provider + batch embed service
 │   ├── retrieval/           # KB-scoped pgvector cosine search
 │   ├── rag/                 # Grounded LLM answers + citations (service-layer)
 │   └── storage/             # Local filesystem backend (S3-ready Protocol)
     ├── storage/uploads/         # Local uploads (gitignored)
-    ├── alembic/                 # Async migrations; head = 3e1e1bf857dd
+    ├── alembic/                 # Async migrations; head = 44a69bb2c5d7
     ├── docker/db/init/          # First-boot CREATE EXTENSION vector
     ├── docker-compose.yml       # sumitrag-db on host :5433
     ├── tests/
@@ -114,7 +114,7 @@ SumitRag/
 - [x] **4.3.3** Embeddings + pgvector persistence — completed 2026-11-26
 - [x] **4.3.4** Vector similarity search & retrieval — completed 2026-11-27
 - [x] **4.4.1** RAG answer generation service — completed 2026-11-27
-- [ ] **4.4.2** Chat/session HTTP APIs (later)
+- [x] **4.4.2** Chat sessions & HTTP APIs — completed 2026-11-28
 - [ ] **4.4.3** Streaming / history (later)
 
 ### Later
@@ -679,6 +679,38 @@ SumitRag/
 
 ---
 
+### 4.4.2 — Chat Sessions & APIs (2026-11-28)
+
+1. **What was implemented**  
+   `ChatSession` / `ChatMessage` models; Alembic `44a69bb2c5d7`; authenticated CRUD under `/api/v1/chat/sessions`; message submit calls existing `generate_answer`, persists citations + model/usage metadata. **No** streaming, memory, agents, or workers.
+
+2. **Important files**  
+   - Created: `app/models/{chat_session,chat_message}.py`, `app/schemas/chat.py`, `app/services/chat.py`, `app/api/routes/chat.py`, `app/api/dependencies/providers.py`, `alembic/versions/44a69bb2c5d7_add_chat_sessions_and_messages.py`, `tests/test_chat.py`  
+   - Updated: `app/models/{__init__,enums,user,knowledge_base}.py`, `app/api/router.py`, `tests/test_models.py`, `tests/test_alembic_config.py`, `backend/README.md`, `PROJECT_LEDGER.md`
+
+3. **Security**  
+   - User identity from JWT only.  
+   - Session list/get/delete/message filtered by `user_id`.  
+   - Session create + message submit re-verify KB ownership.  
+   - Cross-user / missing → uniform **404**. RAG failures → **502** (user message kept).
+
+4. **Database / migrations**  
+   - Revision **`44a69bb2c5d7`** (`add_chat_sessions_and_messages`); enum `chat_message_role`.  
+   - Existing data preserved (additive tables only).
+
+5. **Tests / validation (verified this task)**  
+   - `uv run pytest` → **228 passed**, **1 skipped**  
+   - Ruff check + format → **All checks passed**  
+   - `alembic current` → **`44a69bb2c5d7 (head)`**  
+   - Live OpenAI smoke → **skipped** (no API key; RAG mocked in HTTP tests)
+
+6. **Limitations**  
+   - No SSE/WebSocket streaming (**4.4.3**).  
+   - No conversation memory / summarization.  
+   - Upload→ingest still not auto-wired.
+
+---
+
 ## D. Technical Decisions Log
 
 | Date | Decision | Reason | Status |
@@ -735,7 +767,10 @@ SumitRag/
 | 2026-11-27 | **tiktoken** `o200k_base` for RAG context budget | Accurate tokens for gpt-4o family; no char≈token assumption | Active |
 | 2026-11-27 | Citations validated against packed context only | Never trust/invent LLM citation IDs or page numbers | Active |
 | 2026-11-27 | No-context skips LLM call | Avoid cost/hallucination when retrieval empty | Active |
-| 2026-11-27 | No migration for 4.4.1 | Service-layer only; no chat tables yet | Active |
+| 2026-11-27 | No migration for 4.4.1 | Service-layer only; no chat tables yet | Superseded by 4.4.2 |
+| 2026-11-28 | Chat tables + HTTP compose `generate_answer` | Persist turns/citations; reuse RAG service | Active |
+| 2026-11-28 | Uniform 404 for missing/unauthorized sessions | Avoid session existence leaks across users | Active |
+| 2026-11-28 | Persist user message before RAG; 502 on failure | Keep user turn; do not invent assistant text | Active |
 
 ---
 
@@ -752,7 +787,8 @@ SumitRag/
 | Revision ID | Description | Notes |
 |---|---|---|
 | `e5f04a8313a2` | `add_core_models_and_pgvector` | Creates extension + four core tables. |
-| `3e1e1bf857dd` | `add_refresh_tokens` | **Current head**. Adds `refresh_tokens` (hash-only). Downgrade drops that table only. |
+| `3e1e1bf857dd` | `add_refresh_tokens` | Adds `refresh_tokens` (hash-only). |
+| `44a69bb2c5d7` | `add_chat_sessions_and_messages` | **Current head**. Adds `chat_sessions`, `chat_messages`, enum `chat_message_role`. |
 
 ### Models / tables
 
@@ -770,6 +806,9 @@ SumitRag/
 - `KnowledgeBase` 1—* `Document` (same)
 - `Document` 1—* `DocumentChunk` (same; ordered by `chunk_index`)
 - `User` 1—* `RefreshToken` (cascade delete-orphan)
+- `User` 1—* `ChatSession` (cascade delete-orphan)
+- `KnowledgeBase` 1—* `ChatSession` (cascade on KB delete)
+- `ChatSession` 1—* `ChatMessage` (cascade delete-orphan; ordered by `created_at`)
 
 ### Indexes & constraints
 
@@ -779,13 +818,17 @@ SumitRag/
 - `ix_document_chunks_document_id`
 - `uq_document_chunks_document_id_chunk_index`
 - `ix_refresh_tokens_token_hash` (unique), `ix_refresh_tokens_user_id`, `ix_refresh_tokens_family_id`
+- `ix_chat_sessions_user_id`, `ix_chat_sessions_knowledge_base_id`
+- `ix_chat_messages_session_id`, `ix_chat_messages_created_at`
 - Native enum type `document_status` (`pending` \| `processing` \| `completed` \| `failed`)
+- Native enum type `chat_message_role` (`user` \| `assistant`)
 
 ### Not yet present
 
 - Vector ANN indexes (HNSW / IVFFlat)
 - Soft-delete columns
 - Automatic upload→ingest worker wiring (service exists; not triggered yet)
+- Chat streaming / conversation summarization
 
 ---
 
@@ -812,6 +855,11 @@ SumitRag/
 | GET | `/api/v1/knowledge-bases/{kb_id}/documents` | List KB documents (paginated) | Bearer JWT | Implemented |
 | GET | `/api/v1/knowledge-bases/{kb_id}/documents/{doc_id}` | Document metadata | Bearer JWT | Implemented |
 | DELETE | `/api/v1/knowledge-bases/{kb_id}/documents/{doc_id}` | Delete document + stored file | Bearer JWT | Implemented |
+| POST | `/api/v1/chat/sessions` | Create chat session for owned KB | Bearer JWT | Implemented |
+| GET | `/api/v1/chat/sessions` | List own sessions (paginated) | Bearer JWT | Implemented |
+| GET | `/api/v1/chat/sessions/{id}` | Session + paginated messages | Bearer JWT | Implemented |
+| DELETE | `/api/v1/chat/sessions/{id}` | Delete session + messages | Bearer JWT | Implemented |
+| POST | `/api/v1/chat/sessions/{id}/messages` | User message → RAG → assistant | Bearer JWT | Implemented |
 | — | `/docs`, `/redoc` | OpenAPI UIs (FastAPI default) | None | Available |
 
 Text extraction → chunking → embedding persistence → vector search (4.3.1–4.3.4) are service-layer only — no ingestion/search HTTP or RAG chat yet.
@@ -863,7 +911,18 @@ Versions from `uv pip list` / `pyproject.toml` as of **2026-11-26** (verified).
 
 ## H. Testing and Quality
 
-### Latest verification — Phase 4.4.1 (2026-11-27) — **verified**
+### Latest verification — Phase 4.4.2 (2026-11-28) — **verified**
+
+| Check | Result |
+|---|---|
+| `uv run pytest` | **228 passed**, **1 skipped** |
+| `uv run ruff check app tests` | **All checks passed** |
+| `uv run ruff format --check app tests` | **All checks passed** |
+| `uv run alembic current` | **`44a69bb2c5d7 (head)`** |
+| Live OpenAI smoke | **Skipped** (RAG mocked; no API key) |
+| Secrets staged | **No** (`.env` not committed) |
+
+### Prior verification — Phase 4.4.1 (2026-11-27) — **verified**
 
 | Check | Result |
 |---|---|
@@ -981,7 +1040,8 @@ Versions from `uv pip list` / `pyproject.toml` as of **2026-11-26** (verified).
 | After 4.3.2 | **157** | Verified |
 | After 4.3.3 | **174** | Verified |
 | After 4.3.4 | **183** | Verified |
-| After 4.4.1 | **209** (+1 skipped) | **Verified** this task |
+| After 4.4.1 | **209** (+1 skipped) | Verified |
+| After 4.4.2 | **228** (+1 skipped) | **Verified** this task |
 
 Always treat “reported” as historical unless re-run in the current task.
 
@@ -991,8 +1051,8 @@ Always treat “reported” as historical unless re-run in the current task.
 
 ### Next recommended step
 
-1. **Phase 4.4.2** — Chat/session HTTP APIs composing `generate_answer` (ownership checks, request/response schemas).  
-2. Later: streaming / history (**4.4.3**); wire ingestion HTTP; HNSW; OCR; S3.
+1. **Phase 4.4.3** — Streaming (SSE/WebSocket) and/or richer conversation history UX.  
+2. Later: wire ingestion HTTP; HNSW; OCR; S3.
 
 ### Known issues / gaps
 
@@ -1046,6 +1106,8 @@ Always treat “reported” as historical unless re-run in the current task.
 | 2026-11-27 | **Phase 4.3.4 complete**: `search_knowledge_base`; distance/similarity scores; **183 tests**; no ANN migration |
 | 2026-11-27 | **Phase 4.4.1 started**: RAG answer generation service (context + LLM + citations); no chat HTTP |
 | 2026-11-27 | **Phase 4.4.1 complete**: `generate_answer`; tiktoken context; grounded `gpt-4o-mini`; **209 tests** (+1 skip); no migration |
+| 2026-11-28 | **Phase 4.4.2 started**: chat sessions/messages models + authenticated HTTP APIs |
+| 2026-11-28 | **Phase 4.4.2 complete**: migration `44a69bb2c5d7`; chat CRUD + RAG messages; **228 tests** (+1 skip) |
 
 ---
 
