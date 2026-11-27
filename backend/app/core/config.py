@@ -101,6 +101,13 @@ class Settings(BaseSettings):
     rag_max_context_tokens: int = RAG_MAX_CONTEXT_TOKENS
     rag_max_question_length: int = RAG_MAX_QUESTION_LENGTH
 
+    # Celery / Redis (background document ingestion).
+    celery_broker_url: str = "redis://localhost:6379/0"
+    celery_result_backend: str = "redis://localhost:6379/1"
+    ingestion_max_retries: int = 3
+    # When true, tasks run inline (tests / local without a worker).
+    celery_task_always_eager: bool = False
+
     @property
     def sqlalchemy_database_url(self) -> str:
         """Async SQLAlchemy URL for PostgreSQL + asyncpg."""

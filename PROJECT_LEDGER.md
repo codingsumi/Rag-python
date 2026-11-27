@@ -6,7 +6,7 @@
 > Never store API keys, passwords, tokens, or database credentials in this file.
 
 **Ledger created:** 2026-11-26  
-**Last updated:** 2026-11-28 (Phase 4.4.3 complete)  
+**Last updated:** 2026-11-28 (Phase 4.5.1 complete)  
 **Codebase inspected:** `backend/` + root `PROJECT_LEDGER.md` (primary docs = ledger + `backend/README.md`)
 
 ---
@@ -18,10 +18,8 @@
 | **Project name** | SumitRag |
 | **Purpose** | Production-oriented RAG (Retrieval-Augmented Generation) backend: ingest documents into knowledge bases, chunk + embed, retrieve via pgvector, serve answers through a versioned FastAPI API |
 | **Primary package** | `backend/` (Python app managed with **uv**) |
-| **Current phase** | **Phase 4.4.3 complete** — SSE streaming; next: memory/summarization or ingest wiring. |
-
-
-| **Git status** | Local repo under `backend/`; **no commits yet** (all files untracked as of ledger init) |
+| **Current phase** | **Phase 4.5.1 complete** — Celery/Redis background document ingestion. Next: later roadmap (memory / frontend / etc.). |
+| **Git status** | `main` tracking `origin/main`; Phase 4.5.1 commit pending push this task |
 
 ### Technology stack (verified)
 
@@ -41,8 +39,7 @@
 | Migrations | Alembic **1.20.1** (async env) |
 | Embeddings | OpenAI SDK **3.60.0**; `text-embedding-3-small`, **1536** dims, cosine; service-layer batch + pgvector persist |
 | Auth | **bcrypt** + **PyJWT** access; opaque refresh cookies (SHA-256 in DB); `/auth/{register,login,refresh,logout,me}` |
-
-
+| Task queue | **Celery** + **Redis** broker/result; upload enqueues `ingest_document` by document UUID |
 
 ### Architecture overview
 
@@ -55,17 +52,18 @@ SumitRag/
     │   ├── core/                # Settings, constants, logging
     │   ├── db/                  # DeclarativeBase, async engine, get_db
     │   ├── models/              # User → KB → Document/Chunk + ChatSession/Message
-│   ├── schemas/             # health, auth, knowledge_base, document, chat
-│   ├── services/            # auth, tokens, KB, document, chat, upload_validation
-│   ├── document_processing/ # Extractors + character chunking
-│   ├── embeddings/          # OpenAI provider + batch embed service
-│   ├── retrieval/           # KB-scoped pgvector cosine search
-│   ├── rag/                 # Grounded LLM answers + citations (service-layer)
-│   └── storage/             # Local filesystem backend (S3-ready Protocol)
+    │   ├── schemas/             # health, auth, knowledge_base, document, chat
+    │   ├── services/            # auth, tokens, KB, document, chat, ingestion_*
+    │   ├── document_processing/ # Extractors + character chunking
+    │   ├── embeddings/          # OpenAI provider + batch embed service
+    │   ├── retrieval/           # KB-scoped pgvector cosine search
+    │   ├── rag/                 # Grounded LLM answers + citations
+    │   ├── workers/             # Celery app + ingestion tasks
+    │   └── storage/             # Local filesystem backend (S3-ready Protocol)
     ├── storage/uploads/         # Local uploads (gitignored)
-    ├── alembic/                 # Async migrations; head = 44a69bb2c5d7
+    ├── alembic/                 # Async migrations; head = 86e30aa2fbfa
     ├── docker/db/init/          # First-boot CREATE EXTENSION vector
-    ├── docker-compose.yml       # sumitrag-db on host :5433
+    ├── docker-compose.yml       # sumitrag-db :5433 + sumitrag-redis :6379
     ├── tests/
     └── README.md
 ```
@@ -73,6 +71,7 @@ SumitRag/
 - Public API under `/api/v1`; unversioned `/` and `/health` for landing / ops probes.
 - DB URL from `Settings.sqlalchemy_database_url` (env / `.env`), never hardcoded in Alembic ini.
 - Engine attached on lifespan startup; disposed on shutdown.
+- Celery worker shares Settings + DB; processes documents asynchronously after upload.
 
 ---
 
@@ -116,6 +115,7 @@ SumitRag/
 - [x] **4.4.1** RAG answer generation service — completed 2026-11-27
 - [x] **4.4.2** Chat sessions & HTTP APIs — completed 2026-11-28
 - [x] **4.4.3** Streaming responses (SSE) — completed 2026-11-28
+- [x] **4.5.1** Background document ingestion (Celery + Redis) — completed 2026-11-28
 
 ### Later
 
@@ -740,6 +740,49 @@ SumitRag/
 
 ---
 
+### 4.5.1 — Background Document Ingestion (2026-11-28)
+
+1. **Goal**  
+   Queue document extract→chunk→embed→persist after upload via Celery/Redis without blocking HTTP; expose processing status.
+
+2. **Dependencies**  
+   - `celery` + `redis` via `uv` (`pyproject.toml` / `uv.lock`).
+
+3. **Infra**  
+   - Docker Compose `redis:7-alpine` (`sumitrag-redis`, host `:6379`) alongside existing Postgres.  
+   - Settings: `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `INGESTION_MAX_RETRIES`, `CELERY_TASK_ALWAYS_EAGER`.
+
+4. **Worker**  
+   - `app/workers/celery_app.py` + `app/workers/tasks/ingestion.py` (`ingest_document`).  
+   - Task payload: document UUID only. Worker loads storage + DB; reuses `extract_stored_document` + `process_document_chunks`.  
+   - Startup: `uv run celery -A app.workers.celery_app.celery_app worker --loglevel=INFO -Q sumitrag`.
+
+5. **Claim / status**  
+   - Atomic claim `pending`/`failed` → `processing` (increments `processing_attempts`).  
+   - Success → `completed`; permanent failure → `failed` + safe `error_message`.  
+   - Transient embedding errors → reset to `pending` + Celery retry (backoff); exhaustion → `failed`.  
+   - Duplicate delivery / already `processing`/`completed` → skip (`IngestionSkipped`).
+
+6. **API**  
+   - Upload enqueues after successful persist; Redis failure leaves document `pending` (upload still 201).  
+   - Document schemas include status + processing timestamps/attempts.  
+   - `GET /api/v1/knowledge-bases/{kb_id}/documents/{doc_id}/status` (JWT + KB ownership; uniform 404).
+
+7. **Migration**  
+   - `86e30aa2fbfa` — `processing_started_at`, `processing_completed_at`, `processing_attempts`, `ix_documents_status`. Existing rows keep prior status; attempts default `0`.
+
+8. **Files**  
+   - `app/workers/**`, `services/ingestion_queue.py`, `services/ingestion_runner.py`, documents routes/schemas/model, migration, compose, config, README, `.env.example`, `tests/test_document_ingestion_worker.py` (+ upload enqueue mocks).
+
+9. **Validation**  
+   - **254 passed, 1 skipped**; Ruff check/format clean; Alembic head `86e30aa2fbfa` applied locally.  
+   - Docker Redis smoke blocked (agent lacks docker.sock permission); compose config lists `db` + `redis`.
+
+10. **Out of scope (honored)**  
+    - Frontend, conversation memory, LangGraph, OCR, WebSockets, advanced orchestration.
+
+---
+
 ## D. Technical Decisions Log
 
 | Date | Decision | Reason | Status |
@@ -802,6 +845,11 @@ SumitRag/
 | 2026-11-28 | Persist user message before RAG; 502 on failure | Keep user turn; do not invent assistant text | Active |
 | 2026-11-28 | SSE stream text then citation extract call | Token UX without mid-stream JSON parsing | Active |
 | 2026-11-28 | Persist assistant only on SSE `complete` | Avoid partial/incomplete assistant rows | Active |
+| 2026-11-28 | Celery + Redis for upload ingestion | Keep HTTP fast; reuse extract/chunk/embed services | Active |
+| 2026-11-28 | Enqueue by `document_id` only | Avoid large payloads; worker loads storage | Active |
+| 2026-11-28 | Atomic status claim for processing | Safe duplicate task delivery; no double-embed races | Active |
+| 2026-11-28 | Upload succeeds if Redis enqueue fails | Prefer orphan pending docs over failed uploads | Active |
+| 2026-11-28 | Retryable embeds → `pending` + Celery retry | Recover transient provider errors without losing claim safety | Active |
 
 ---
 
@@ -819,7 +867,8 @@ SumitRag/
 |---|---|---|
 | `e5f04a8313a2` | `add_core_models_and_pgvector` | Creates extension + four core tables. |
 | `3e1e1bf857dd` | `add_refresh_tokens` | Adds `refresh_tokens` (hash-only). |
-| `44a69bb2c5d7` | `add_chat_sessions_and_messages` | **Current head**. Adds `chat_sessions`, `chat_messages`, enum `chat_message_role`. |
+| `44a69bb2c5d7` | `add_chat_sessions_and_messages` | Adds `chat_sessions`, `chat_messages`, enum `chat_message_role`. |
+| `86e30aa2fbfa` | `add_document_processing_fields` | **Current head**. Adds processing timestamps/attempts + `ix_documents_status`. |
 
 ### Models / tables
 
@@ -827,7 +876,7 @@ SumitRag/
 |---|---|---|
 | `User` | `users` | UUID PK; unique indexed `email`; `hashed_password`; `is_active`; timestamps |
 | `KnowledgeBase` | `knowledge_bases` | UUID PK; `user_id` FK → `users` CASCADE; name; description; timestamps |
-| `Document` | `documents` | UUID PK; `knowledge_base_id` FK CASCADE; file meta + `storage_path`; `document_status` enum; timestamps |
+| `Document` | `documents` | UUID PK; `knowledge_base_id` FK CASCADE; file meta + `storage_path`; `document_status` enum; `error_message`; `processing_*` timestamps/attempts; timestamps |
 | `DocumentChunk` | `document_chunks` | UUID PK; `document_id` FK CASCADE; content; `chunk_index`; `page_number`; JSONB `metadata`; `embedding vector(1536)`; `created_at` |
 | `RefreshToken` | `refresh_tokens` | UUID PK; `user_id` FK CASCADE; unique `token_hash`; `family_id`; `expires_at`; `revoked_at`; `replaced_by_token_id`; `created_at` |
 
@@ -846,6 +895,7 @@ SumitRag/
 - `ix_users_email` (unique)
 - `ix_knowledge_bases_user_id`
 - `ix_documents_knowledge_base_id`
+- `ix_documents_status`
 - `ix_document_chunks_document_id`
 - `uq_document_chunks_document_id_chunk_index`
 - `ix_refresh_tokens_token_hash` (unique), `ix_refresh_tokens_user_id`, `ix_refresh_tokens_family_id`
@@ -1085,7 +1135,8 @@ Versions from `uv pip list` / `pyproject.toml` as of **2026-11-26** (verified).
 | After 4.3.4 | **183** | Verified |
 | After 4.4.1 | **209** (+1 skipped) | Verified |
 | After 4.4.2 | **228** (+1 skipped) | Verified |
-| After 4.4.3 | **240** (+1 skipped) | **Verified** this task |
+| After 4.4.3 | **240** (+1 skipped) | Verified |
+| After 4.5.1 | **254** (+1 skipped) | **Verified** this task |
 
 Always treat “reported” as historical unless re-run in the current task.
 
@@ -1095,16 +1146,15 @@ Always treat “reported” as historical unless re-run in the current task.
 
 ### Next recommended step
 
-1. Conversation memory / summarization, or wire upload→ingest HTTP/workers.  
-2. Later: HNSW ANN index; OCR; S3 storage backend; frontend.
+1. Later roadmap (not started): conversation memory; HNSW/ANN; OCR; S3 storage; frontend.  
+2. Optional ops: live Redis/Celery worker smoke once Docker socket access is available.
 
 ### Known issues / gaps
 
 | Item | Severity | Notes |
 |---|---|---|
-| No git commits yet | Process | Entire `backend/` still untracked |
 | No project-root README / PRD | Docs | Ledger + `backend/README.md` only |
-| Docker socket often inaccessible to agent | Env | User may need `docker` group / local compose |
+| Docker socket often inaccessible to agent | Env | User may need `docker` group / local compose; Redis smoke skipped this task |
 | No vector ANN index | Performance | Fine for empty/dev; needed before large retrieval |
 | OpenAI live smoke not run here | Env | Set `OPENAI_API_KEY` to validate provider |
 | Starlette/httpx2 TestClient cookie quirks | Low | Refresh tests use domain-aware cookie helper |
@@ -1154,6 +1204,8 @@ Always treat “reported” as historical unless re-run in the current task.
 | 2026-11-28 | **Phase 4.4.2 complete**: migration `44a69bb2c5d7`; chat CRUD + RAG messages; **228 tests** (+1 skip) |
 | 2026-11-28 | **Phase 4.4.3 started**: SSE streaming chat responses |
 | 2026-11-28 | **Phase 4.4.3 complete**: `/messages/stream` SSE; stream_answer + citation extract; **240 tests** (+1 skip); no migration |
+| 2026-11-28 | **Phase 4.5.1 started**: Celery/Redis background document ingestion |
+| 2026-11-28 | **Phase 4.5.1 complete**: migration `86e30aa2fbfa`; upload enqueue + status API; **254 tests** (+1 skip) |
 
 ---
 

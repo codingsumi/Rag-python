@@ -192,11 +192,11 @@ Internal layer under `app/document_processing/` reads stored objects through the
 - `page_number` when exactly one page; `page_numbers` for all overlapping pages
 - `section_indexes`, `source_filename`, `source_format`, plus chunker metadata
 
-**Limitations:** character-based (not token/tiktoken); not wired into upload workers/HTTP.
+**Limitations:** character-based (not token/tiktoken). Background upload ingestion (Celery) reuses this chunker via `process_document_chunks`.
 
 ## Embeddings & pgvector persistence
 
-Service-layer only (`app/embeddings/`, `app/services/chunk_persistence.py`, `process_document_chunks`). **Not** triggered on upload; no HTTP endpoints or background workers yet.
+Service-layer (`app/embeddings/`, `app/services/chunk_persistence.py`, `process_document_chunks`). Triggered asynchronously after upload by the Celery ingestion worker (see below).
 
 | Setting | Default | Notes |
 |---------|---------|-------|
@@ -215,6 +215,33 @@ Service-layer only (`app/embeddings/`, `app/services/chunk_persistence.py`, `pro
 
 **Costs / rate limits:** each chunk is sent to OpenAI; reprocessing increases token usage. Transient 429/timeouts retry; auth/invalid requests do not.
 
+## Background document ingestion (Celery + Redis)
+
+Upload no longer blocks on extraction/embeddings. After a successful store + DB insert, the API enqueues a Celery task with the **document UUID only**.
+
+`Uploaded Document → Celery → extract_stored_document → process_document_chunks → status completed|failed`
+
+| Setting | Default | Notes |
+|---------|---------|-------|
+| `CELERY_BROKER_URL` | `redis://localhost:6379/0` | Redis broker |
+| `CELERY_RESULT_BACKEND` | `redis://localhost:6379/1` | Result backend |
+| `INGESTION_MAX_RETRIES` | `3` | Transient embedding failures |
+| `CELERY_TASK_ALWAYS_EAGER` | `false` | `true` runs tasks inline (tests/dev) |
+
+**Docker Compose:** `db` (Postgres/pgvector on host `:5433`) and `redis` (host `:6379`).
+
+```bash
+cd backend
+docker compose up -d db redis
+uv run alembic upgrade head
+uv run celery -A app.workers.celery_app.celery_app worker --loglevel=INFO -Q sumitrag
+uv run uvicorn app.main:app --reload
+```
+
+**Status lifecycle:** `pending` → `processing` → `completed` | `failed`. Atomic claim prevents duplicate processing. Transient embedding errors reset to `pending` for Celery retry; permanent errors set `failed` with a safe `error_message`.
+
+**API:** `GET /api/v1/knowledge-bases/{kb_id}/documents/{doc_id}/status` (JWT + KB ownership). Document list/get responses also include status fields. Redis enqueue failures do **not** fail the upload — the document stays `pending`.
+
 ## Vector similarity search
 
 Service-layer retrieval in `app/retrieval/`: query → existing OpenAI embedding provider → pgvector cosine-distance search (`<=>`) scoped to one Knowledge Base → top-K structured hits.
@@ -232,7 +259,7 @@ Service-layer retrieval in `app/retrieval/`: query → existing OpenAI embedding
 
 **Indexing:** rely on existing `ix_documents_knowledge_base_id` and `ix_document_chunks_document_id` for filtered scans. No HNSW/IVFFlat yet — add a cosine `vector_cosine_ops` ANN index via Alembic when the chunk corpus is large enough that exact search becomes slow.
 
-**Not included yet:** chat HTTP endpoints, streaming, conversation history, hybrid keyword search, reranking, automatic upload ingestion, background workers.
+**Not included yet:** hybrid keyword search, reranking, HNSW/IVFFlat ANN indexes.
 
 ## RAG answer generation
 
@@ -258,7 +285,7 @@ Service-layer only (`app/rag/`). Flow:
 
 **Isolation:** retrieval remains KB-scoped. Callers that expose HTTP must verify Knowledge Base ownership before `generate_answer`.
 
-**Not included yet:** SSE/WebSocket streaming, conversation memory/summarization, agents/tools, automatic upload ingestion.
+**Not included yet:** WebSocket streaming, conversation memory/summarization, agents/tools.
 
 ## Chat sessions & APIs
 
@@ -323,6 +350,7 @@ backend/
 │   ├── embeddings/      # OpenAI embedding provider + batch service
 │   ├── retrieval/       # KB-scoped pgvector cosine search
 │   ├── rag/             # Grounded answer generation + citations
+│   ├── workers/         # Celery app + ingestion tasks
 │   ├── models/          # Includes chat_sessions / chat_messages
 │   └── storage/         # Local (S3-ready) object storage backends
 ├── storage/uploads/     # Local uploads (gitignored; configure via LOCAL_STORAGE_DIR)

@@ -7,7 +7,7 @@ import uuid
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,6 +17,17 @@ from app.core.constants import API_V1_PREFIX
 from app.main import create_app
 from app.storage import get_storage
 from app.storage.local import LocalStorage
+
+
+@pytest.fixture(autouse=True)
+def _mock_ingestion_enqueue() -> Iterator[None]:
+    """Avoid Redis during upload HTTP tests; ingestion covered separately."""
+    with patch(
+        "app.api.routes.documents.enqueue_document_ingestion",
+        return_value="test-task-id",
+    ):
+        yield
+
 
 AUTH = f"{API_V1_PREFIX}/auth"
 KB = f"{API_V1_PREFIX}/knowledge-bases"

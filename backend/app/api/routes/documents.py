@@ -11,8 +11,13 @@ from app.api.dependencies.auth import get_current_user
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.models.user import User
-from app.schemas.document import DocumentListResponse, DocumentResponse
+from app.schemas.document import (
+    DocumentListResponse,
+    DocumentResponse,
+    DocumentStatusResponse,
+)
 from app.services import document as document_service
+from app.services.ingestion_queue import enqueue_document_ingestion
 from app.services.upload_validation import UploadValidationError
 from app.storage import get_storage
 from app.storage.base import StorageBackend
@@ -101,6 +106,8 @@ async def upload_document(
             detail="Storage failure",
         ) from exc
 
+    # Non-blocking: Redis outages leave the document pending for later recovery.
+    enqueue_document_ingestion(document.id)
     return DocumentResponse.model_validate(document)
 
 
@@ -159,6 +166,32 @@ async def get_document(
     if document is None:
         raise _not_found()
     return DocumentResponse.model_validate(document)
+
+
+@router.get("/{document_id}/status", response_model=DocumentStatusResponse)
+async def get_document_status(
+    knowledge_base_id: uuid.UUID,
+    document_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentStatusResponse:
+    """Return processing status for an owned knowledge-base document."""
+    knowledge_base = await document_service.get_owned_knowledge_base_or_none(
+        db,
+        owner_id=current_user.id,
+        knowledge_base_id=knowledge_base_id,
+    )
+    if knowledge_base is None:
+        raise _not_found()
+
+    document = await document_service.get_document_in_knowledge_base(
+        db,
+        knowledge_base_id=knowledge_base.id,
+        document_id=document_id,
+    )
+    if document is None:
+        raise _not_found()
+    return DocumentStatusResponse.model_validate(document)
 
 
 @router.delete(
