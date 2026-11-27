@@ -6,7 +6,7 @@
 > Never store API keys, passwords, tokens, or database credentials in this file.
 
 **Ledger created:** 2026-11-26  
-**Last updated:** 2026-11-28 (Phase 5.2 complete)  
+**Last updated:** 2026-11-28 (Phase 5.3 complete)  
 **Codebase inspected:** `backend/` + `frontend/` + root `PROJECT_LEDGER.md`
 
 ---
@@ -18,7 +18,7 @@
 | **Project name** | SumitRag |
 | **Purpose** | Production-oriented RAG (Retrieval-Augmented Generation) backend: ingest documents into knowledge bases, chunk + embed, retrieve via pgvector, serve answers through a versioned FastAPI API |
 | **Primary package** | `backend/` (uv + FastAPI); `frontend/` (Next.js App Router) |
-| **Current phase** | **Phase 5.2 complete** — Knowledge Base management UI. Next: document upload UI. |
+| **Current phase** | **Phase 5.3 complete** — Document upload & ingestion UI. Next: chat UI. |
 | **Git status** | `main` tracking `origin/main` |
 
 ### Technology stack (verified)
@@ -127,10 +127,11 @@ SumitRag/
 
 - [x] **5.1** Frontend foundation & authentication — completed 2026-11-28
 - [x] **5.2** Knowledge Base management UI — completed 2026-11-28
+- [x] **5.3** Document upload & ingestion UI — completed 2026-11-28
 
 ### Later
 
-- [ ] Document upload UI / chat UI / memory / OCR / S3 — not started
+- [ ] Chat UI / memory / OCR / S3 — not started
 
 ---
 
@@ -848,6 +849,28 @@ SumitRag/
 
 ---
 
+### 5.3 — Document Upload & Ingestion UI (2026-11-28)
+
+1. **Goal**  
+   Document list/upload/delete + ingestion status polling on KB detail.
+
+2. **API**  
+   - `src/lib/api/documents.ts` + `apiUploadFormData` (XHR multipart, no manual Content-Type).  
+   - Client validation mirrors backend: PDF/DOCX/TXT/MD, 10 MiB max.
+
+3. **UI**  
+   - Drag-drop + file picker; progress bar; list with status badges; delete confirm.  
+   - Poll status while `pending`/`processing`; stop on `completed`/`failed`; swallow poll network errors.  
+   - No retry button (no re-enqueue API).
+
+4. **Validation**  
+   - Frontend: **61** Vitest tests; ESLint/typecheck/`next build` clean.
+
+5. **Out of scope (honored)**  
+   - Chat UI, streaming, memory, OCR, backend ingestion architecture changes.
+
+---
+
 ## D. Technical Decisions Log
 
 | Date | Decision | Reason | Status |
@@ -919,6 +942,8 @@ SumitRag/
 | 2026-11-28 | Access token in memory; refresh cookie-only | Match FastAPI auth; avoid localStorage refresh | Active |
 | 2026-11-28 | Keep backend CORS defaults for :3000 | Already correct for local Next.js | Active |
 | 2026-11-28 | KB UI omits document count | Backend `KnowledgeBaseResponse` has no count field | Active |
+| 2026-11-28 | Document upload via XHR FormData | Progress events; browser sets multipart boundary | Active |
+| 2026-11-28 | No client ingestion retry button | Backend has no re-enqueue HTTP endpoint | Active |
 
 ---
 
@@ -1215,8 +1240,8 @@ Always treat “reported” as historical unless re-run in the current task.
 
 ### Next recommended step
 
-1. **Phase 5.3** — Document upload UI (and ingestion status).  
-2. Later: chat UI; memory; HNSW; OCR; S3.
+1. **Phase 5.4** — Chat UI against existing chat/SSE APIs.  
+2. Later: memory; HNSW; OCR; S3.
 
 ### Known issues / gaps
 
@@ -1279,6 +1304,8 @@ Always treat “reported” as historical unless re-run in the current task.
 | 2026-11-28 | **Phase 5.1 complete**: `frontend/` Next.js auth + dashboard; **23** Vitest tests; build/lint/typecheck clean |
 | 2026-11-28 | **Phase 5.2 started**: Knowledge Base management UI |
 | 2026-11-28 | **Phase 5.2 complete**: KB list/create/edit/delete/detail UI; **42** Vitest tests |
+| 2026-11-28 | **Phase 5.3 started**: Document upload & ingestion UI |
+| 2026-11-28 | **Phase 5.3 complete**: document upload/list/status/delete UI; **61** Vitest tests |
 
 ---
 

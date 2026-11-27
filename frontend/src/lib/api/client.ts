@@ -19,6 +19,12 @@ type RequestOptions = {
   headers?: Record<string, string>;
 };
 
+type FormUploadOptions = {
+  auth?: boolean;
+  skipRefresh?: boolean;
+  onProgress?: (percent: number) => void;
+};
+
 let refreshPromise: Promise<string | null> | null = null;
 
 async function readError(response: Response): Promise<ApiError> {
@@ -33,6 +39,20 @@ async function readError(response: Response): Promise<ApiError> {
     response.statusText || "Request failed",
   );
   return new ApiError(response.status, detail);
+}
+
+function parseXhrError(xhr: XMLHttpRequest): ApiError {
+  let payload: unknown = null;
+  try {
+    payload = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+  } catch {
+    payload = null;
+  }
+  const detail = parseApiErrorDetail(
+    payload,
+    xhr.statusText || "Request failed",
+  );
+  return new ApiError(xhr.status || 0, detail);
 }
 
 async function refreshAccessToken(): Promise<string | null> {
@@ -122,6 +142,80 @@ export async function apiRequest<T>(
   }
 
   return (await response.json()) as T;
+}
+
+/**
+ * Multipart upload. Do not set Content-Type — the browser sets the boundary.
+ * Uses XHR so upload progress events are available.
+ */
+export async function apiUploadFormData<T>(
+  path: string,
+  formData: FormData,
+  options: FormUploadOptions = {},
+): Promise<T> {
+  const { auth = true, skipRefresh = false, onProgress } = options;
+  const url = `${getApiBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
+
+  const send = (): Promise<T> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url);
+      xhr.responseType = "text";
+      xhr.setRequestHeader("Accept", "application/json");
+
+      if (auth) {
+        const token = getAccessToken();
+        if (token) {
+          xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+        }
+      }
+
+      xhr.upload.onprogress = (event) => {
+        if (!onProgress || !event.lengthComputable || event.total <= 0) return;
+        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+      };
+
+      xhr.onload = () => {
+        if (xhr.status === 401 && auth && !skipRefresh) {
+          void refreshAccessToken()
+            .then((refreshed) => {
+              if (!refreshed) {
+                reject(parseXhrError(xhr));
+                return;
+              }
+              void apiUploadFormData<T>(path, formData, {
+                ...options,
+                skipRefresh: true,
+              }).then(resolve, reject);
+            })
+            .catch(reject);
+          return;
+        }
+
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (xhr.status === 204 || !xhr.responseText) {
+            resolve(undefined as T);
+            return;
+          }
+          try {
+            resolve(JSON.parse(xhr.responseText) as T);
+          } catch {
+            reject(new ApiError(xhr.status, "Invalid JSON response"));
+          }
+          return;
+        }
+
+        reject(parseXhrError(xhr));
+      };
+
+      xhr.onerror = () => {
+        reject(new ApiError(0, "Unable to reach the server"));
+      };
+
+      xhr.send(formData);
+    });
+
+  return send();
 }
 
 export async function tryRefreshSession(): Promise<boolean> {

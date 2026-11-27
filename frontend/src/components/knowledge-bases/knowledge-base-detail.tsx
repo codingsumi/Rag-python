@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { DocumentList } from "@/components/documents/document-list";
 import { DeleteKnowledgeBaseDialog } from "@/components/knowledge-bases/delete-knowledge-base-dialog";
 import { EditKnowledgeBaseDialog } from "@/components/knowledge-bases/edit-knowledge-base-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -178,12 +179,7 @@ export function KnowledgeBaseDetail({ knowledgeBaseId }: Props) {
         </CardContent>
       </Card>
 
-      <Card className="border-dashed border-slate-200 bg-slate-50/70 shadow-none">
-        <CardContent className="py-6 text-sm text-muted-foreground">
-          Document upload and chat for this knowledge base will arrive in later
-          phases.
-        </CardContent>
-      </Card>
+      <DocumentList knowledgeBaseId={kb.id} />
 
       <EditKnowledgeBaseDialog
         knowledgeBase={kb}

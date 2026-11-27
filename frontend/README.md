@@ -1,6 +1,6 @@
 # SumitRag Frontend
 
-Next.js App Router UI for SumitRag (Phase 5.1 auth + Phase 5.2 knowledge bases).
+Next.js App Router UI for SumitRag (Phases 5.1–5.3).
 
 ## Stack
 
@@ -42,7 +42,18 @@ Backend CORS already allows `http://localhost:3000` and `http://127.0.0.1:3000`.
 
 ## Knowledge bases
 
-Dashboard lists owned knowledge bases via `/api/v1/knowledge-bases` with pagination, create/edit/delete dialogs, and a detail page. Document count is not shown yet (backend response has no count field).
+Dashboard lists owned knowledge bases via `/api/v1/knowledge-bases` with pagination, create/edit/delete dialogs, and a detail page.
+
+## Documents & ingestion
+
+On `/dashboard/knowledge-bases/[id]`:
+
+- Upload PDF / DOCX / TXT / MD (max 10 MiB) via drag-and-drop or file picker
+- Multipart upload with progress (XHR); list/delete documents
+- Poll `.../documents/{id}/status` while status is `pending` or `processing`
+- Show Pending / Processing / Completed / Failed badges and safe failure messages
+
+There is no client “retry ingestion” action — the backend has no re-enqueue HTTP endpoint.
 
 ## Routes
 
@@ -51,7 +62,7 @@ Dashboard lists owned knowledge bases via `/api/v1/knowledge-bases` with paginat
 | `/` | Redirects to dashboard or login |
 | `/login` | Guest |
 | `/register` | Guest |
-| `/dashboard` | Authenticated KB list + empty chats placeholder |
-| `/dashboard/knowledge-bases/[id]` | Authenticated KB detail |
+| `/dashboard` | Authenticated KB list |
+| `/dashboard/knowledge-bases/[id]` | Authenticated KB detail + documents |
 
-Document upload and chat UI are out of scope until later phases.
+Chat UI is out of scope until a later phase.

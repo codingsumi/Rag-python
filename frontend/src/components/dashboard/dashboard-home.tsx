@@ -23,8 +23,8 @@ export function DashboardHome() {
           Welcome back, {greetingName}
         </h1>
         <p className="max-w-2xl text-sm text-muted-foreground sm:text-base">
-          Manage knowledge bases for grounded answers. Document upload and chat
-          arrive in upcoming phases.
+          Manage knowledge bases and upload documents for grounded answers. Chat
+          arrives in an upcoming phase.
         </p>
       </section>
 

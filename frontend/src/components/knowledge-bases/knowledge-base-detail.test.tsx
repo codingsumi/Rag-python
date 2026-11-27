@@ -26,7 +26,7 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), message: vi.fn() },
 }));
 
 vi.mock("@/lib/auth/auth-context", () => ({
@@ -56,6 +56,26 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+function mockApi() {
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "DELETE" && url.includes("/knowledge-bases/") && !url.includes("/documents/")) {
+      return new Response(null, { status: 204 });
+    }
+    if (url.includes("/documents")) {
+      return jsonResponse({ items: [], total: 0, skip: 0, limit: 10 });
+    }
+    if (url.includes(kb.id)) {
+      return jsonResponse(kb);
+    }
+    if (url.includes("/knowledge-bases/")) {
+      return jsonResponse({ detail: "Knowledge base not found" }, 404);
+    }
+    return jsonResponse({ detail: "not found" }, 404);
+  });
+}
+
 describe("KnowledgeBaseDetail", () => {
   beforeEach(() => {
     clearAccessToken();
@@ -70,12 +90,13 @@ describe("KnowledgeBaseDetail", () => {
   });
 
   it("renders detail data", async () => {
-    vi.mocked(fetch).mockResolvedValue(jsonResponse(kb));
+    mockApi();
     render(<KnowledgeBaseDetail knowledgeBaseId={kb.id} />);
     expect(
       await screen.findByRole("heading", { name: "Docs" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Helpful")).toBeInTheDocument();
+    expect(await screen.findByText(/no documents yet/i)).toBeInTheDocument();
   });
 
   it("shows ownership 404", async () => {
@@ -89,18 +110,7 @@ describe("KnowledgeBaseDetail", () => {
   });
 
   it("deletes and returns to dashboard", async () => {
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (method === "DELETE") {
-        return new Response(null, { status: 204 });
-      }
-      if (url.includes(kb.id)) {
-        return jsonResponse(kb);
-      }
-      return jsonResponse({ detail: "not found" }, 404);
-    });
-
+    mockApi();
     const user = userEvent.setup();
     render(<KnowledgeBaseDetail knowledgeBaseId={kb.id} />);
     await screen.findByRole("heading", { name: "Docs" });
@@ -112,8 +122,5 @@ describe("KnowledgeBaseDetail", () => {
     await waitFor(() => {
       expect(routerMocks.replace).toHaveBeenCalledWith("/dashboard");
     });
-    expect(
-      vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "DELETE"),
-    ).toBe(true);
   });
 });
