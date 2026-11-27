@@ -1117,7 +1117,18 @@ Versions from `uv pip list` / `pyproject.toml` as of **2026-11-26** (verified).
 
 ## H. Testing and Quality
 
-### Latest verification — Phase 4.4.3 (2026-11-28) — **verified**
+### Latest verification — Phase 5.4 frontend (2026-11-28) — **verified**
+
+| Check | Result |
+|---|---|
+| `npm test` (frontend) | **83 passed** |
+| `npm run lint` | **Clean** |
+| `npm run typecheck` | **Clean** |
+| `npm run build` | **Succeeded** (`/dashboard/chat` routed) |
+| Backend suite | **Not re-run** (no backend code changes) |
+| Secrets staged | **No** (`.env` not committed) |
+
+### Prior verification — Phase 4.4.3 (2026-11-28) — **verified**
 
 | Check | Result |
 |---|---|
@@ -1337,7 +1348,7 @@ Always treat “reported” as historical unless re-run in the current task.
 | 2026-11-28 | **Phase 5.3 started**: Document upload & ingestion UI |
 | 2026-11-28 | **Phase 5.3 complete**: document upload/list/status/delete UI; **61** Vitest tests |
 | 2026-11-28 | **Phase 5.4 started**: Chat UI & SSE integration |
-| 2026-11-28 | **Phase 5.4 complete**: chat workspace + SSE/citations; **83** Vitest tests |
+| 2026-11-28 | **Phase 5.4 complete**: chat workspace + SSE/citations; **83** Vitest tests; commit `7fd6dfe` pushed to `origin/main` |
 
 ---
 
