@@ -35,4 +35,6 @@ def test_target_metadata_is_shared_base() -> None:
         "knowledge_bases",
         "documents",
         "document_chunks",
+        "chat_sessions",
+        "chat_messages",
     } <= set(Base.metadata.tables)

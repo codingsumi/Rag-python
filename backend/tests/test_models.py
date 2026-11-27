@@ -12,7 +12,16 @@ from app.core.constants import (
     EMBEDDING_PROVIDER,
 )
 from app.db.base import Base
-from app.models import Document, DocumentChunk, DocumentStatus, KnowledgeBase, User
+from app.models import (
+    ChatMessage,
+    ChatMessageRole,
+    ChatSession,
+    Document,
+    DocumentChunk,
+    DocumentStatus,
+    KnowledgeBase,
+    User,
+)
 
 
 def test_embedding_constants_match_openai_small() -> None:
@@ -31,9 +40,14 @@ def test_settings_embedding_defaults_align_with_constants() -> None:
 
 
 def test_all_core_tables_registered_on_base_metadata() -> None:
-    assert {"users", "knowledge_bases", "documents", "document_chunks"} <= set(
-        Base.metadata.tables
-    )
+    assert {
+        "users",
+        "knowledge_bases",
+        "documents",
+        "document_chunks",
+        "chat_sessions",
+        "chat_messages",
+    } <= set(Base.metadata.tables)
 
 
 def test_user_email_unique_and_indexed() -> None:
@@ -55,6 +69,25 @@ def test_foreign_keys_and_cascades() -> None:
     assert chunk_fk.column.table.name == "documents"
     assert chunk_fk.ondelete == "CASCADE"
 
+    session_user_fk = next(iter(ChatSession.__table__.c.user_id.foreign_keys))
+    assert session_user_fk.column.table.name == "users"
+    assert session_user_fk.ondelete == "CASCADE"
+
+    session_kb_fk = next(iter(ChatSession.__table__.c.knowledge_base_id.foreign_keys))
+    assert session_kb_fk.column.table.name == "knowledge_bases"
+    assert session_kb_fk.ondelete == "CASCADE"
+
+    message_fk = next(iter(ChatMessage.__table__.c.session_id.foreign_keys))
+    assert message_fk.column.table.name == "chat_sessions"
+    assert message_fk.ondelete == "CASCADE"
+
+
+def test_chat_message_role_and_jsonb() -> None:
+    assert ChatMessageRole.USER.value == "user"
+    assert ChatMessageRole.ASSISTANT.value == "assistant"
+    assert isinstance(ChatMessage.__table__.c.citations.type, JSONB)
+    assert isinstance(ChatMessage.__table__.c.metadata.type, JSONB)
+
 
 def test_document_chunk_unique_constraint_and_vector() -> None:
     constraint_names = {
@@ -73,7 +106,15 @@ def test_document_chunk_unique_constraint_and_vector() -> None:
 
 
 def test_uuid_primary_keys() -> None:
-    for model in (User, KnowledgeBase, Document, DocumentChunk):
+    models = (
+        User,
+        KnowledgeBase,
+        Document,
+        DocumentChunk,
+        ChatSession,
+        ChatMessage,
+    )
+    for model in models:
         pk = model.__table__.c.id
         assert isinstance(pk.type, UUID)
         assert pk.primary_key is True
@@ -95,6 +136,11 @@ def test_relationships_are_configured() -> None:
     assert Document.knowledge_base.property.mapper.class_ is KnowledgeBase
     assert Document.chunks.property.mapper.class_ is DocumentChunk
     assert DocumentChunk.document.property.mapper.class_ is Document
+    assert User.chat_sessions.property.mapper.class_ is ChatSession
+    assert ChatSession.user.property.mapper.class_ is User
+    assert ChatSession.messages.property.mapper.class_ is ChatMessage
+    assert ChatMessage.session.property.mapper.class_ is ChatSession
+    assert KnowledgeBase.chat_sessions.property.mapper.class_ is ChatSession
 
 
 def test_chunk_metadata_attr_maps_to_metadata_column() -> None:

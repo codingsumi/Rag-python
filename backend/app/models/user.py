@@ -13,6 +13,7 @@ from app.db.base import Base
 from app.models.mixins import TimestampMixin
 
 if TYPE_CHECKING:
+    from app.models.chat_session import ChatSession
     from app.models.knowledge_base import KnowledgeBase
     from app.models.refresh_token import RefreshToken
 
@@ -47,6 +48,11 @@ class User(TimestampMixin, Base):
         passive_deletes=True,
     )
     refresh_tokens: Mapped[list[RefreshToken]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    chat_sessions: Mapped[list[ChatSession]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
         passive_deletes=True,

@@ -10,3 +10,10 @@ class DocumentStatus(StrEnum):
     PROCESSING = "processing"
     COMPLETED = "completed"
     FAILED = "failed"
+
+
+class ChatMessageRole(StrEnum):
+    """Speaker role for a persisted chat message."""
+
+    USER = "user"
+    ASSISTANT = "assistant"

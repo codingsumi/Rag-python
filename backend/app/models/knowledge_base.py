@@ -13,6 +13,7 @@ from app.db.base import Base
 from app.models.mixins import TimestampMixin
 
 if TYPE_CHECKING:
+    from app.models.chat_session import ChatSession
     from app.models.document import Document
     from app.models.user import User
 
@@ -38,6 +39,11 @@ class KnowledgeBase(TimestampMixin, Base):
 
     user: Mapped[User] = relationship(back_populates="knowledge_bases")
     documents: Mapped[list[Document]] = relationship(
+        back_populates="knowledge_base",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    chat_sessions: Mapped[list[ChatSession]] = relationship(
         back_populates="knowledge_base",
         cascade="all, delete-orphan",
         passive_deletes=True,
